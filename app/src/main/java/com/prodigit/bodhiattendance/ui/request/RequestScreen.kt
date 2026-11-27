@@ -137,11 +137,7 @@ fun RequestScreen(
 
     onAttendanceIssueClick: () -> Unit = {},
 
-    onApplyLeaveClick: () -> Unit = {},
-
-    onApplyOnDutyClick: () -> Unit = {},
-
-    onApplyWfhClick: () -> Unit = {},
+    onApplyLeaveOnDutyWfhClick: () -> Unit = {},
 
     onViewAllRequestsClick: () -> Unit = {},
 
@@ -245,7 +241,7 @@ fun RequestScreen(
 
 
         // ====================================================
-        // APPLY LEAVE
+        // LEAVE / ON DUTY / WORK FROM HOME (UNIFIED)
         // ====================================================
 
         item {
@@ -253,48 +249,16 @@ fun RequestScreen(
             PremiumRequestCard(
 
                 icon =
-                    Icons.Outlined.EventBusy,
+                    Icons.Outlined.DateRange,
 
                 title =
-                    "Apply for Leave",
+                    "Leave / On Duty / WFH",
 
                 subtitle =
-                    "Submit full-day or half-day leave request",
+                    "Apply for leave, on-duty visit, or work from home",
 
                 supportingText =
-                    "Full Day • First Half • Second Half",
-
-                accent =
-                    Color(0xFFE53935),
-
-                lightAccent =
-                    MaterialTheme.colorScheme.surfaceVariant,
-
-                onClick =
-                    onApplyLeaveClick
-            )
-        }
-
-
-        // ====================================================
-        // APPLY ON DUTY
-        // ====================================================
-
-        item {
-
-            PremiumRequestCard(
-
-                icon =
-                    Icons.Outlined.BusinessCenter,
-
-                title =
-                    "Apply for On Duty",
-
-                subtitle =
-                    "Off-site work, client visits or official travel",
-
-                supportingText =
-                    "Client visit • Field duty • Official trip",
+                    "Leave • On Duty • Work From Home",
 
                 accent =
                     Color(0xFF1E88E5),
@@ -303,39 +267,7 @@ fun RequestScreen(
                     MaterialTheme.colorScheme.surfaceVariant,
 
                 onClick =
-                    onApplyOnDutyClick
-            )
-        }
-
-
-        // ====================================================
-        // WORK FROM HOME
-        // ====================================================
-
-        item {
-
-            PremiumRequestCard(
-
-                icon =
-                    Icons.Outlined.HomeWork,
-
-                title =
-                    "Work From Home",
-
-                subtitle =
-                    "Request remote work authorization",
-
-                supportingText =
-                    "Remote shift • Work date • Purpose",
-
-                accent =
-                    Color(0xFF8E24AA),
-
-                lightAccent =
-                    MaterialTheme.colorScheme.surfaceVariant,
-
-                onClick =
-                    onApplyWfhClick
+                    onApplyLeaveOnDutyWfhClick
             )
         }
 

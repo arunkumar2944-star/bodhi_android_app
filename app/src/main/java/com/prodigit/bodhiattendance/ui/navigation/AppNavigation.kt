@@ -973,16 +973,8 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                         }
                     },
 
-                    onApplyLeaveClick = {
-                        mainNavController.navigate("apply_leave_od_wfh/LEAVE") { launchSingleTop = true }
-                    },
-
-                    onApplyOnDutyClick = {
-                        mainNavController.navigate("apply_leave_od_wfh/ON_DUTY") { launchSingleTop = true }
-                    },
-
-                    onApplyWfhClick = {
-                        mainNavController.navigate("apply_leave_od_wfh/WORK_FROM_HOME") { launchSingleTop = true }
+                    onApplyLeaveOnDutyWfhClick = {
+                        mainNavController.navigate("apply_leave_od_wfh") { launchSingleTop = true }
                     },
 
                     onViewAllRequestsClick = {
@@ -1033,10 +1025,9 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                 )
             }
 
-            composable("apply_leave_od_wfh/{requestType}") { entry ->
-                val initialType = entry.arguments?.getString("requestType") ?: "LEAVE"
+            composable("apply_leave_od_wfh") {
                 com.prodigit.bodhiattendance.ui.request.LeaveOnDutyWfhRequestScreen(
-                    initialType = initialType,
+                    initialType = "LEAVE",
                     onBack = { mainNavController.popBackStack() },
                     onSubmit = { type, date, description, subtype, reqTime ->
                         liveModel.submit(type, date, description, subtype = subtype, requestedTime = reqTime, result = ::message)
