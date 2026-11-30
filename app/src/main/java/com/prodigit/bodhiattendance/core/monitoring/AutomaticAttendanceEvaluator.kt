@@ -228,7 +228,16 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
             return@withLock
         }
         if (!inside) {
-            if (!definitelyOutside || (policy.wifiRequired == true && (wifiVerified || (!wifiDisconnected && readableBssid == null)))) {
+            if (isOutsideEvidenceUncertain(
+                    distanceMeters = distanceMeters,
+                    accuracyMeters = location.accuracy.toDouble(),
+                    geofenceRadiusMeters = office.geofenceRadiusMeters,
+                    wifiRequired = policy.wifiRequired == true,
+                    wifiVerified = wifiVerified,
+                    wifiDisconnected = wifiDisconnected,
+                    readableBssid = readableBssid
+                )
+            ) {
                 uncertain("GPS boundary uncertainty or conflicting/unknown Wi-Fi")
                 return@withLock
             }
@@ -285,5 +294,36 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
             else -> null
         }
         diagnostics.record("ENGINE", "CRM officeId=${office.id}; evaluation=$result")
+    }
+
+    companion object {
+        const val UNKNOWN_WIFI_BOUNDARY_BUFFER_METERS = 50.0
+
+        /**
+         * Determines whether an outside-geofence observation must be treated as UNCERTAIN.
+         *
+         * - Boundary GPS uncertainty (`distance - accuracy <= radius`) is always uncertain.
+         * - Confirmed office Wi-Fi (`wifiVerified == true`) always conflicts with outside GPS.
+         * - Connected Wi-Fi with an unreadable/masked BSSID (`!wifiDisconnected && readableBssid == null`)
+         *   is treated as uncertain ONLY near the office perimeter (within +50m). Once GPS proves
+         *   the employee is clearly far outside the office (e.g., on home/cafe Wi-Fi), masked BSSID
+         *   must not block departure or checkout detection.
+         */
+        internal fun isOutsideEvidenceUncertain(
+            distanceMeters: Double,
+            accuracyMeters: Double,
+            geofenceRadiusMeters: Double,
+            wifiRequired: Boolean,
+            wifiVerified: Boolean,
+            wifiDisconnected: Boolean,
+            readableBssid: String?
+        ): Boolean {
+            val definitelyOutside = distanceMeters - accuracyMeters > geofenceRadiusMeters
+            if (!definitelyOutside) return true
+            if (!wifiRequired) return false
+            if (wifiVerified) return true
+            val farOutsideOffice = distanceMeters - accuracyMeters > geofenceRadiusMeters + UNKNOWN_WIFI_BOUNDARY_BUFFER_METERS
+            return !wifiDisconnected && readableBssid == null && !farOutsideOffice
+        }
     }
 }
