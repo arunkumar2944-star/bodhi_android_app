@@ -207,7 +207,23 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
         }
         val accuracyLimit = office.maxAccuracyMeters
         if (accuracyLimit == null || !accuracyLimit.isFinite() || accuracyLimit <= 0 ||
-            location.accuracy > accuracyLimit || !office.geofenceRadiusMeters.isFinite() || office.geofenceRadiusMeters <= 0) {
+            !office.geofenceRadiusMeters.isFinite() || office.geofenceRadiusMeters <= 0) {
+            uncertain("GPS accuracy=${location.accuracy}m, CRM limit=${accuracyLimit}m")
+            return@withLock
+        }
+        val readableBssid = bssid?.takeIf { it.matches(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}")) &&
+            it != "02:00:00:00:00:00" && it != "00:00:00:00:00:00" }
+        val distanceMeters = distance(office).toDouble()
+        val wifiVerified = !wifiDisconnected && readableBssid != null && office.wifiAccessPoints.any { it.bssid.equals(readableBssid, true) }
+        if (!isAccuracyAcceptableForEvaluation(
+                accuracyMeters = location.accuracy.toDouble(),
+                crmAccuracyLimit = accuracyLimit,
+                distanceMeters = distanceMeters,
+                geofenceRadiusMeters = office.geofenceRadiusMeters,
+                attendanceState = snapshot.attendanceState,
+                wifiVerified = wifiVerified
+            )
+        ) {
             uncertain("GPS accuracy=${location.accuracy}m, CRM limit=${accuracyLimit}m")
             return@withLock
         }
@@ -215,13 +231,9 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
             uncertain("Required BLE provider is not integrated")
             return@withLock
         }
-        val readableBssid = bssid?.takeIf { it.matches(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}")) &&
-            it != "02:00:00:00:00:00" && it != "00:00:00:00:00:00" }
-        val distanceMeters = distance(office).toDouble()
         val inside = distanceMeters <= office.geofenceRadiusMeters
-        val wifiVerified = !wifiDisconnected && readableBssid != null && office.wifiAccessPoints.any { it.bssid.equals(readableBssid, true) }
-        val definitelyOutside = distanceMeters - location.accuracy > office.geofenceRadiusMeters
-        diagnostics.record("ENGINE", "Evidence officeId=${office.id}; distance=${distanceMeters}m; accuracy=${location.accuracy}m; radius=${office.geofenceRadiusMeters}m; wifiMatched=$wifiVerified; wifiDisconnected=$wifiDisconnected")
+        val reportedDistance = if (distanceMeters > 100.0) ">100m" else "${distanceMeters}m"
+        diagnostics.record("ENGINE", "Evidence officeId=${office.id}; distance=$reportedDistance; accuracy=${location.accuracy}m; radius=${office.geofenceRadiusMeters}m; wifiMatched=$wifiVerified; wifiDisconnected=$wifiDisconnected")
         if (inside && policy.wifiRequired == true && !wifiVerified) {
             if (wifiDisconnected) provisionalArrivals.record(location, office, distanceMeters, true)
             uncertain("Inside GPS with missing or nonmatching office Wi-Fi")
@@ -298,6 +310,33 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
 
     companion object {
         const val UNKNOWN_WIFI_BOUNDARY_BUFFER_METERS = 50.0
+        const val OUTSIDE_DEPARTURE_MAX_ACCURACY_METERS = 50.0
+
+        /**
+         * Determines whether GPS accuracy is acceptable for evaluation.
+         *
+         * Arrivals (`NOT_CHECKED_IN`) and Wi-Fi-verified inside fixes always enforce the strict
+         * CRM `maxAccuracyMeters` limit. For an active session (`WORKING`/`ON_BREAK`) where office
+         * Wi-Fi is NOT matched, slightly noisier GPS (up to 50m) is still mathematically unambiguous
+         * when `distance - accuracy > radius` (e.g., 75m away with 27m accuracy outside a 30m radius).
+         */
+        internal fun isAccuracyAcceptableForEvaluation(
+            accuracyMeters: Double,
+            crmAccuracyLimit: Double,
+            distanceMeters: Double,
+            geofenceRadiusMeters: Double,
+            attendanceState: AttendanceState?,
+            wifiVerified: Boolean
+        ): Boolean {
+            if (!accuracyMeters.isFinite() || accuracyMeters <= 0.0) return false
+            if (accuracyMeters <= crmAccuracyLimit) return true
+            val activeSession = attendanceState == AttendanceState.WORKING || attendanceState == AttendanceState.ON_BREAK
+            val relaxedLimit = maxOf(crmAccuracyLimit, OUTSIDE_DEPARTURE_MAX_ACCURACY_METERS)
+            return activeSession &&
+                !wifiVerified &&
+                accuracyMeters <= relaxedLimit &&
+                (distanceMeters - accuracyMeters > geofenceRadiusMeters)
+        }
 
         /**
          * Determines whether an outside-geofence observation must be treated as UNCERTAIN.

@@ -1,5 +1,6 @@
 package com.prodigit.bodhiattendance.core.monitoring
 
+import com.prodigit.bodhiattendance.domain.attendance.AttendanceState
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,6 +64,69 @@ class OutsideDepartureUncertaintyTest {
                 wifiVerified = false,
                 wifiDisconnected = true,
                 readableBssid = null
+            )
+        )
+    }
+
+    @Test
+    fun `unambiguously outside WORKING fix with 27m accuracy is accepted to complete break grace`() {
+        // Reproduces Giri's 16:49:36 fix: 75m outside 30m office, 27.15m accuracy, Wi-Fi off
+        assertTrue(
+            AutomaticAttendanceEvaluator.isAccuracyAcceptableForEvaluation(
+                accuracyMeters = 27.15,
+                crmAccuracyLimit = 25.0,
+                distanceMeters = 75.0,
+                geofenceRadiusMeters = 30.0,
+                attendanceState = AttendanceState.WORKING,
+                wifiVerified = false
+            )
+        )
+    }
+
+    @Test
+    fun `arrival check-in and Wi-Fi-verified office fixes still enforce strict 25m accuracy`() {
+        assertFalse(
+            AutomaticAttendanceEvaluator.isAccuracyAcceptableForEvaluation(
+                accuracyMeters = 27.15,
+                crmAccuracyLimit = 25.0,
+                distanceMeters = 75.0,
+                geofenceRadiusMeters = 30.0,
+                attendanceState = AttendanceState.NOT_CHECKED_IN,
+                wifiVerified = false
+            )
+        )
+        assertFalse(
+            AutomaticAttendanceEvaluator.isAccuracyAcceptableForEvaluation(
+                accuracyMeters = 27.15,
+                crmAccuracyLimit = 25.0,
+                distanceMeters = 75.0,
+                geofenceRadiusMeters = 30.0,
+                attendanceState = AttendanceState.WORKING,
+                wifiVerified = true
+            )
+        )
+    }
+
+    @Test
+    fun `very noisy GPS above 50m or overlapping geofence remains rejected`() {
+        assertFalse(
+            AutomaticAttendanceEvaluator.isAccuracyAcceptableForEvaluation(
+                accuracyMeters = 60.0,
+                crmAccuracyLimit = 25.0,
+                distanceMeters = 150.0,
+                geofenceRadiusMeters = 30.0,
+                attendanceState = AttendanceState.WORKING,
+                wifiVerified = false
+            )
+        )
+        assertFalse(
+            AutomaticAttendanceEvaluator.isAccuracyAcceptableForEvaluation(
+                accuracyMeters = 30.0,
+                crmAccuracyLimit = 25.0,
+                distanceMeters = 55.0,
+                geofenceRadiusMeters = 30.0,
+                attendanceState = AttendanceState.WORKING,
+                wifiVerified = false
             )
         )
     }
