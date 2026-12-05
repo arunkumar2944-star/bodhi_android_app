@@ -38,7 +38,7 @@ private val Blue = Color(0xFF1769E8)
 fun LeaveOnDutyWfhRequestScreen(
     initialType: String = "LEAVE", // "LEAVE", "ON_DUTY", "WORK_FROM_HOME"
     onBack: () -> Unit,
-    onSubmit: (type: String, date: String, description: String, subtype: String?, requestedTime: String?) -> Unit
+    onSubmit: (type: String, date: String, description: String, subtype: String?, requestedTime: String?, endDate: String?) -> Unit
 ) {
     val context = LocalContext.current
     val live = com.prodigit.bodhiattendance.ui.live.liveUiState()
@@ -48,6 +48,7 @@ fun LeaveOnDutyWfhRequestScreen(
     var selectedType by remember { mutableStateOf(initialType) }
     var leaveSubtype by remember { mutableStateOf("FULL_DAY") } // "FULL_DAY", "FIRST_HALF", "SECOND_HALF"
     var requestDate by remember { mutableStateOf(LocalDate.now().toString()) }
+    var endDate by remember { mutableStateOf(LocalDate.now().toString()) }
     var reason by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
     var dutyStartTime by remember { mutableStateOf("09:00") }
@@ -55,25 +56,37 @@ fun LeaveOnDutyWfhRequestScreen(
 
     val timePattern = remember { Regex("^([01]\\d|2[0-3]):[0-5]\\d$") }
     val datePattern = remember { Regex("^\\d{4}-\\d{2}-\\d{2}$") }
+    val showMultiDayRange = selectedType == "LEAVE" && leaveSubtype == "FULL_DAY"
+    val validDateRange = !showMultiDayRange ||
+        (datePattern.matches(endDate.trim()) && endDate.trim() >= requestDate.trim())
+    val dayCount = remember(requestDate, endDate, showMultiDayRange) {
+        if (!showMultiDayRange) 1L
+        else runCatching {
+            val start = LocalDate.parse(requestDate.trim())
+            val end = LocalDate.parse(endDate.trim())
+            if (end.isBefore(start)) 0L else java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1L
+        }.getOrDefault(0L)
+    }
     val validOnDutyTime = selectedType != "ON_DUTY" ||
         (timePattern.matches(dutyStartTime.trim()) &&
             timePattern.matches(dutyEndTime.trim()) &&
             dutyStartTime.trim() < dutyEndTime.trim())
     val canSubmit = reason.trim().length >= 5 &&
         datePattern.matches(requestDate.trim()) &&
+        validDateRange &&
         validOnDutyTime &&
         !live.submitting
 
-    fun openDatePicker() {
+    fun openDatePicker(currentValue: String, onPicked: (String) -> Unit) {
         val cal = Calendar.getInstance()
         runCatching {
-            val parsed = LocalDate.parse(requestDate.trim())
+            val parsed = LocalDate.parse(currentValue.trim())
             cal.set(parsed.year, parsed.monthValue - 1, parsed.dayOfMonth)
         }
         DatePickerDialog(
             context,
             { _, year, month, day ->
-                requestDate = "%04d-%02d-%02d".format(year, month + 1, day)
+                onPicked("%04d-%02d-%02d".format(year, month + 1, day))
             },
             cal.get(Calendar.YEAR),
             cal.get(Calendar.MONTH),
@@ -185,21 +198,91 @@ fun LeaveOnDutyWfhRequestScreen(
                     }
                 }
 
-                // Request Date (tap icon to open date picker or type YYYY-MM-DD)
-                OutlinedTextField(
-                    value = requestDate,
-                    onValueChange = { requestDate = it },
-                    label = { Text("Date (YYYY-MM-DD)") },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Outlined.CalendarMonth,
-                            contentDescription = "Pick Date",
-                            modifier = Modifier.clickable { openDatePicker() }
+                // Request Date / From Date & To Date (multi-day allowed for Full Day Leave)
+                if (showMultiDayRange) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = requestDate,
+                            onValueChange = { next ->
+                                requestDate = next
+                                if (datePattern.matches(next.trim()) && next.trim() > endDate.trim()) {
+                                    endDate = next.trim()
+                                }
+                            },
+                            label = { Text("From Date") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.CalendarMonth,
+                                    contentDescription = "Pick From Date",
+                                    modifier = Modifier.clickable {
+                                        openDatePicker(requestDate) { picked ->
+                                            requestDate = picked
+                                            if (picked > endDate.trim()) endDate = picked
+                                        }
+                                    }
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
                         )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
+                        OutlinedTextField(
+                            value = endDate,
+                            onValueChange = { endDate = it },
+                            label = { Text("To Date") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.CalendarMonth,
+                                    contentDescription = "Pick To Date",
+                                    modifier = Modifier.clickable {
+                                        openDatePicker(endDate) { picked -> endDate = picked }
+                                    }
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                    }
+                    if (!validDateRange) {
+                        Text(
+                            text = "To Date must be on or after From Date (YYYY-MM-DD).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else if (dayCount > 1L) {
+                        Text(
+                            text = "Total leave duration: $dayCount days ($requestDate to $endDate)",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = Blue
+                        )
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = requestDate,
+                        onValueChange = {
+                            requestDate = it
+                            endDate = it
+                        },
+                        label = { Text("Date (YYYY-MM-DD)") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.CalendarMonth,
+                                contentDescription = "Pick Date",
+                                modifier = Modifier.clickable {
+                                    openDatePicker(requestDate) { picked ->
+                                        requestDate = picked
+                                        endDate = picked
+                                    }
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
 
                 // Location & Time Window for On Duty
                 if (selectedType == "ON_DUTY") {
@@ -266,8 +349,9 @@ fun LeaveOnDutyWfhRequestScreen(
                         }
                         val subtype = if (selectedType == "LEAVE") leaveSubtype else null
                         val reqTime = if (selectedType == "ON_DUTY") "${dutyStartTime.trim()}-${dutyEndTime.trim()}" else null
+                        val submittedEndDate = if (showMultiDayRange && endDate.trim() > requestDate.trim()) endDate.trim() else null
 
-                        onSubmit(selectedType, requestDate.trim(), fullDescription, subtype, reqTime)
+                        onSubmit(selectedType, requestDate.trim(), fullDescription, subtype, reqTime, submittedEndDate)
                     },
                     enabled = canSubmit,
                     modifier = Modifier

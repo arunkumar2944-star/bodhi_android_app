@@ -22,8 +22,8 @@ data class AttendanceReadModel(val today: String, val serverTimeMs: Long, val da
 data class MobileHoliday(val date: String, val name: String? = null)
 data class MobileAttendanceDay(val date: String, val officeName: String?, val officeId: Long?, val state: String, val checkInTimeMs: Long?, val checkOutTimeMs: Long?, val workMinutes: Int?, val breakMinutes: Int?, val events: List<MobileEvent>, val requiresReview: Boolean = false, val closureReason: String? = null)
 data class MobileEvent(val uuid: String, val type: String, val timeMs: Long)
-data class MobileRequest(val id: String, val type: String, val status: String, val requestDate: String, val description: String, val durationMinutes: Int?, val reviewedBy: String?, val reviewedAt: String?, val reviewRemarks: String?)
-data class MobileRequestSubmission(val id: String, val type: String, val requestDate: String, val description: String, val durationMinutes: Int? = null, val subtype: String? = null, val requestedTime: String? = null)
+data class MobileRequest(val id: String, val type: String, val status: String, val requestDate: String, val description: String, val durationMinutes: Int?, val reviewedBy: String?, val reviewedAt: String?, val reviewRemarks: String?, val endDate: String? = null)
+data class MobileRequestSubmission(val id: String, val type: String, val requestDate: String, val description: String, val durationMinutes: Int? = null, val subtype: String? = null, val requestedTime: String? = null, val endDate: String? = null)
 data class RequestReceipt(val id: String)
 data class MobileNotification(val id: String, val title: String, val description: String, val time: String?,
     val readAt: String? = null, val requestType: String? = null, val status: String? = null,

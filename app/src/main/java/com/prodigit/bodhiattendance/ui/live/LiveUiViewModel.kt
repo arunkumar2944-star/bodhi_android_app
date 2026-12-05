@@ -120,18 +120,19 @@ class LiveUiViewModel(application: Application) : AndroidViewModel(application) 
         duration: Int? = null,
         subtype: String? = null,
         requestedTime: String? = null,
+        endDate: String? = null,
         onSuccess: () -> Unit = {},
         result: (String) -> Unit
     ) {
         if (_state.value.submitting) return
-        val key = listOf(type,date,description,duration,subtype,requestedTime).joinToString("\u0000")
+        val key = listOf(type,date,endDate,description,duration,subtype,requestedTime).joinToString("\u0000")
         val id = submissionIds.getOrPut(key) { UUID.randomUUID().toString() }
         _state.update { it.copy(submitting = true, submissionMessage = "Submitting request to CRM…") }
         result("Submitting request to CRM…")
         viewModelScope.launch {
             try {
                 val token = tokens.usableAccessToken() ?: error("Session or connection unavailable")
-                val response = api.submit("Bearer $token", MobileRequestSubmission(id,type,date,description,duration,subtype,requestedTime))
+                val response = api.submit("Bearer $token", MobileRequestSubmission(id,type,date,description,duration,subtype,requestedTime,endDate))
                 val body = response.body()
                 check(response.isSuccessful && body?.success == true && body.data?.id == id) { "Request was not confirmed by CRM (HTTP ${response.code()})" }
                 submissionIds.remove(key)

@@ -352,7 +352,8 @@ private fun MainApplication(onSignedOut: () -> Unit) {
     val confirmedRequests = live.requests.orEmpty().mapNotNull { item ->
         val type = com.prodigit.bodhiattendance.ui.requests.BodhiRequestType.entries.firstOrNull { it.name == item.type } ?: return@mapNotNull null
         val status = com.prodigit.bodhiattendance.ui.requests.BodhiRequestStatus.entries.firstOrNull { it.name == item.status } ?: return@mapNotNull null
-        com.prodigit.bodhiattendance.ui.requests.BodhiRequest(item.id,type,status,item.requestDate,item.description,
+        val displayDate = if (!item.endDate.isNullOrBlank() && item.endDate != item.requestDate) "${item.requestDate} → ${item.endDate}" else item.requestDate
+        com.prodigit.bodhiattendance.ui.requests.BodhiRequest(item.id,type,status,displayDate,item.description,
             item.durationMinutes,item.reviewedBy,item.reviewedAt,item.reviewRemarks)
     }
 
@@ -1031,13 +1032,14 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                 com.prodigit.bodhiattendance.ui.request.LeaveOnDutyWfhRequestScreen(
                     initialType = "LEAVE",
                     onBack = { mainNavController.popBackStack() },
-                    onSubmit = { type, date, description, subtype, reqTime ->
+                    onSubmit = { type, date, description, subtype, reqTime, endDate ->
                         liveModel.submit(
                             type,
                             date,
                             description,
                             subtype = subtype,
                             requestedTime = reqTime,
+                            endDate = endDate,
                             onSuccess = { mainNavController.popBackStack() },
                             result = ::message
                         )
