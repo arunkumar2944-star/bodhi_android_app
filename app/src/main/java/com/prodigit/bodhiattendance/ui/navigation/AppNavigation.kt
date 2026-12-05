@@ -1000,7 +1000,8 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                         val parsedDate = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.ENGLISH).parse(request.date)
                         if (parsedDate == null) message("Select a valid request date") else
                             liveModel.submit("PERMISSION", java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(parsedDate),
-                                request.reason, request.durationMinutes, request.type.name, result = ::message)
+                                request.reason, request.durationMinutes, request.type.name,
+                                onSuccess = { mainNavController.popBackStack() }, result = ::message)
                     }
                 )
             }
@@ -1019,7 +1020,8 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                             val parsed = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.ENGLISH).parse(request.issueDate)
                             if (parsed == null) message("Select a valid date") else liveModel.submit("ATTENDANCE_ISSUE",
                                 java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(parsed),
-                                "${request.issueType} / ${request.affectedEvent}: ${request.description}", result = ::message)
+                                "${request.issueType} / ${request.affectedEvent}: ${request.description}",
+                                onSuccess = { mainNavController.popBackStack() }, result = ::message)
                         }
                     }
                 )
@@ -1030,7 +1032,15 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                     initialType = "LEAVE",
                     onBack = { mainNavController.popBackStack() },
                     onSubmit = { type, date, description, subtype, reqTime ->
-                        liveModel.submit(type, date, description, subtype = subtype, requestedTime = reqTime, result = ::message)
+                        liveModel.submit(
+                            type,
+                            date,
+                            description,
+                            subtype = subtype,
+                            requestedTime = reqTime,
+                            onSuccess = { mainNavController.popBackStack() },
+                            result = ::message
+                        )
                     }
                 )
             }
@@ -1051,7 +1061,8 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                         prefilledTime = null
                         if (request.evidenceUri != null) message("Attachment upload is not supported yet; remove the attachment to submit text")
                         else liveModel.submit("REGULARIZATION", request.attendanceDate, request.reason,
-                            subtype = request.correctionType.name, requestedTime = request.requestedTime, result = ::message)
+                            subtype = request.correctionType.name, requestedTime = request.requestedTime,
+                            onSuccess = { mainNavController.popBackStack() }, result = ::message)
                     }
                 )
             }

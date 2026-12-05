@@ -30,7 +30,10 @@ import androidx.compose.ui.unit.sp
 enum class BodhiRequestType(val label: String) {
     PERMISSION("Permission / Short Time"),
     REGULARIZATION("Attendance Regularization"),
-    ATTENDANCE_ISSUE("Attendance Issue")
+    ATTENDANCE_ISSUE("Attendance Issue"),
+    LEAVE("Leave Request"),
+    ON_DUTY("On Duty Request"),
+    WORK_FROM_HOME("Work From Home")
 }
 
 enum class BodhiRequestStatus(val label: String) {
@@ -85,6 +88,9 @@ private fun requestColor(type: BodhiRequestType): Color =
         BodhiRequestType.PERMISSION -> Color(0xFFE6A12E)
         BodhiRequestType.REGULARIZATION -> BrandBlue
         BodhiRequestType.ATTENDANCE_ISSUE -> Color(0xFF14986D)
+        BodhiRequestType.LEAVE -> Color(0xFF5C6BC0)
+        BodhiRequestType.ON_DUTY -> Color(0xFF0288D1)
+        BodhiRequestType.WORK_FROM_HOME -> Color(0xFF00897B)
     }
 
 // =====================================================
@@ -301,6 +307,12 @@ private fun RequestHistoryCard(
                                 Icons.Default.EditCalendar
                             BodhiRequestType.ATTENDANCE_ISSUE ->
                                 Icons.Default.ReportProblem
+                            BodhiRequestType.LEAVE ->
+                                Icons.Default.EventBusy
+                            BodhiRequestType.ON_DUTY ->
+                                Icons.Default.WorkOutline
+                            BodhiRequestType.WORK_FROM_HOME ->
+                                Icons.Default.HomeWork
                         },
                         contentDescription = null,
                         tint = requestColor(request.type)

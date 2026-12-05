@@ -113,7 +113,16 @@ class LiveUiViewModel(application: Application) : AndroidViewModel(application) 
         }
         _state.update { if (generation != currentGeneration) it else it.copy(loading = false) }
     }
-    fun submit(type: String, date: String, description: String, duration: Int? = null, subtype: String? = null, requestedTime: String? = null, result: (String) -> Unit) {
+    fun submit(
+        type: String,
+        date: String,
+        description: String,
+        duration: Int? = null,
+        subtype: String? = null,
+        requestedTime: String? = null,
+        onSuccess: () -> Unit = {},
+        result: (String) -> Unit
+    ) {
         if (_state.value.submitting) return
         val key = listOf(type,date,description,duration,subtype,requestedTime).joinToString("\u0000")
         val id = submissionIds.getOrPut(key) { UUID.randomUUID().toString() }
@@ -125,9 +134,11 @@ class LiveUiViewModel(application: Application) : AndroidViewModel(application) 
                 val response = api.submit("Bearer $token", MobileRequestSubmission(id,type,date,description,duration,subtype,requestedTime))
                 val body = response.body()
                 check(response.isSuccessful && body?.success == true && body.data?.id == id) { "Request was not confirmed by CRM (HTTP ${response.code()})" }
+                submissionIds.remove(key)
                 _state.update { it.copy(submissionMessage = "Request received by CRM; pending review") }
                 result("Request received by CRM; pending review")
                 refresh()
+                onSuccess()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 val message = error.message ?: "Request could not be submitted; please retry"
