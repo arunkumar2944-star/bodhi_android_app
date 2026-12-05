@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_bodhi_splash"
+    android:insetLeft="-1%"
+    android:insetTop="-3%"
+    android:insetRight="-3%"
+    android:insetBottom="-1%" />
