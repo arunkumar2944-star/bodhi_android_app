@@ -79,6 +79,9 @@ class StartupViewModel(
     // Prevents multiple parallel retry coroutines.
     // ============================================================
 
+    private var startupJob: Job? =
+        null
+
     private var retryJob: Job? =
         null
 
@@ -175,6 +178,8 @@ class StartupViewModel(
     }
 
     fun resetAndCheckStartupState() {
+        retryJob?.cancel()
+        retryJob = null
         _destination.value = StartupDestination.LOADING
         _startupError.value = null
         _networkError.value = false
@@ -184,7 +189,9 @@ class StartupViewModel(
 
     private fun checkStartupState() {
 
-        viewModelScope.launch {
+        startupJob?.cancel()
+        startupJob = viewModelScope.launch {
+            try {
 
             Log.d(
                 "STARTUP_DEBUG",
@@ -238,6 +245,13 @@ class StartupViewModel(
             // ====================================================
 
             checkSessionAndDevice()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportStartupFailure(e)
+                _destination.value = StartupDestination.LOADING
+                retryDeviceValidation()
+            }
         }
     }
 
@@ -359,6 +373,13 @@ class StartupViewModel(
                 error
             )
 
+            if ((error as? retrofit2.HttpException)?.code() == 401) {
+                Log.w("STARTUP_DEBUG", "Saved session rejected with 401 (e.g. backend switched or token invalid); redirecting to login while preserving device ID")
+                sessionManager.clearSession()
+                _startupError.value = null
+                _destination.value = StartupDestination.LOGIN
+                return@onFailure
+            }
 
             reportStartupFailure(error)
 
@@ -1105,7 +1126,7 @@ class StartupViewModel(
 
         retryJob =
             viewModelScope.launch {
-
+                try {
 
                 Log.d(
                     "STARTUP_DEBUG",
@@ -1135,6 +1156,14 @@ class StartupViewModel(
 
 
                 checkSessionAndDevice()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    retryJob = null
+                    reportStartupFailure(e)
+                    _destination.value = StartupDestination.LOADING
+                    retryDeviceValidation()
+                }
             }
     }
 

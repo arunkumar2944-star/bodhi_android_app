@@ -103,7 +103,7 @@ class DeviceRepositoryImpl(
                     }
 
 
-                if (parsedError != null) {
+                if (response.code() != 401 && parsedError != null && !parsedError.status.isNullOrBlank()) {
 
                     Result.success(
                         parsedError
@@ -218,7 +218,7 @@ class DeviceRepositoryImpl(
                     }
 
 
-                if (parsedError != null) {
+                if (response.code() != 401 && parsedError != null && !parsedError.status.isNullOrBlank()) {
 
                     Result.success(
                         parsedError
@@ -348,7 +348,7 @@ class DeviceRepositoryImpl(
                     }
 
 
-                if (parsedError != null) {
+                if (response.code() != 401 && parsedError != null && !parsedError.status.isNullOrBlank()) {
 
                     Result.success(
                         parsedError
