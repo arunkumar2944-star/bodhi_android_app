@@ -1,7 +1,7 @@
 package com.prodigit.bodhiattendance.ui.request
 
 import android.app.DatePickerDialog
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,10 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
+import java.util.Locale
 
 private val Blue = Color(0xFF1769E8)
 
@@ -77,21 +80,41 @@ fun LeaveOnDutyWfhRequestScreen(
         validOnDutyTime &&
         !live.submitting
 
-    fun openDatePicker(currentValue: String, onPicked: (String) -> Unit) {
+    val displayFormatter = remember { DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH) }
+    fun formatDisplayDate(isoDate: String): String =
+        runCatching { LocalDate.parse(isoDate.trim()).format(displayFormatter) }
+            .getOrDefault(isoDate.trim())
+
+    fun openDatePicker(
+        currentValue: String,
+        minIsoDate: String? = null,
+        onPicked: (String) -> Unit
+    ) {
         val cal = Calendar.getInstance()
         runCatching {
             val parsed = LocalDate.parse(currentValue.trim())
             cal.set(parsed.year, parsed.monthValue - 1, parsed.dayOfMonth)
         }
-        DatePickerDialog(
+        val dialog = DatePickerDialog(
             context,
             { _, year, month, day ->
-                onPicked("%04d-%02d-%02d".format(year, month + 1, day))
+                onPicked("%04d-%02d-%02d".format(Locale.US, year, month + 1, day))
             },
             cal.get(Calendar.YEAR),
             cal.get(Calendar.MONTH),
             cal.get(Calendar.DAY_OF_MONTH)
-        ).show()
+        )
+        if (!minIsoDate.isNullOrBlank()) {
+            runCatching {
+                val minLocal = LocalDate.parse(minIsoDate.trim())
+                val minCal = Calendar.getInstance().apply {
+                    set(minLocal.year, minLocal.monthValue - 1, minLocal.dayOfMonth, 0, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                dialog.datePicker.minDate = minCal.timeInMillis
+            }
+        }
+        dialog.show()
     }
 
     Column(
@@ -200,87 +223,58 @@ fun LeaveOnDutyWfhRequestScreen(
 
                 // Request Date / From Date & To Date (multi-day allowed for Full Day Leave)
                 if (showMultiDayRange) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = requestDate,
-                            onValueChange = { next ->
-                                requestDate = next
-                                if (datePattern.matches(next.trim()) && next.trim() > endDate.trim()) {
-                                    endDate = next.trim()
+                        DateSelectorField(
+                            label = "From Date",
+                            displayValue = formatDisplayDate(requestDate),
+                            isError = !datePattern.matches(requestDate.trim()),
+                            onClick = {
+                                openDatePicker(requestDate) { picked ->
+                                    requestDate = picked
+                                    if (picked > endDate.trim()) endDate = picked
                                 }
-                            },
-                            label = { Text("From Date") },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Outlined.CalendarMonth,
-                                    contentDescription = "Pick From Date",
-                                    modifier = Modifier.clickable {
-                                        openDatePicker(requestDate) { picked ->
-                                            requestDate = picked
-                                            if (picked > endDate.trim()) endDate = picked
-                                        }
-                                    }
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
+                            }
                         )
-                        OutlinedTextField(
-                            value = endDate,
-                            onValueChange = { endDate = it },
-                            label = { Text("To Date") },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Outlined.CalendarMonth,
-                                    contentDescription = "Pick To Date",
-                                    modifier = Modifier.clickable {
-                                        openDatePicker(endDate) { picked -> endDate = picked }
-                                    }
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
+                        DateSelectorField(
+                            label = "To Date",
+                            displayValue = formatDisplayDate(endDate),
+                            isError = !validDateRange,
+                            onClick = {
+                                openDatePicker(
+                                    currentValue = endDate,
+                                    minIsoDate = requestDate
+                                ) { picked -> endDate = picked }
+                            }
                         )
                     }
                     if (!validDateRange) {
                         Text(
-                            text = "To Date must be on or after From Date (YYYY-MM-DD).",
+                            text = "To Date must be on or after From Date.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
                     } else if (dayCount > 1L) {
                         Text(
-                            text = "Total leave duration: $dayCount days ($requestDate to $endDate)",
+                            text = "Total leave duration: $dayCount days (${formatDisplayDate(requestDate)} – ${formatDisplayDate(endDate)})",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = Blue
                         )
                     }
                 } else {
-                    OutlinedTextField(
-                        value = requestDate,
-                        onValueChange = {
-                            requestDate = it
-                            endDate = it
-                        },
-                        label = { Text("Date (YYYY-MM-DD)") },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Outlined.CalendarMonth,
-                                contentDescription = "Pick Date",
-                                modifier = Modifier.clickable {
-                                    openDatePicker(requestDate) { picked ->
-                                        requestDate = picked
-                                        endDate = picked
-                                    }
-                                }
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                    DateSelectorField(
+                        label = "Date",
+                        displayValue = formatDisplayDate(requestDate),
+                        isError = !datePattern.matches(requestDate.trim()),
+                        onClick = {
+                            openDatePicker(requestDate) { picked ->
+                                requestDate = picked
+                                endDate = picked
+                            }
+                        }
                     )
                 }
 
@@ -370,5 +364,102 @@ fun LeaveOnDutyWfhRequestScreen(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun DateSelectorField(
+    label: String,
+    displayValue: String,
+    isError: Boolean = false,
+    onClick: () -> Unit
+) {
+    val borderColor = if (isError) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+    OutlinedCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = displayValue,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Icon(
+                imageVector = Icons.Outlined.CalendarMonth,
+                contentDescription = "Pick $label",
+                tint = Blue,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@androidx.compose.ui.tooling.preview.Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun LeaveDateRangePreview() {
+    com.prodigit.bodhiattendance.ui.theme.CRMAttendanceTheme {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DateSelectorField(
+                    label = "From Date",
+                    displayValue = "05 Dec 2026",
+                    onClick = {}
+                )
+                DateSelectorField(
+                    label = "To Date",
+                    displayValue = "08 Dec 2026",
+                    onClick = {}
+                )
+                Text(
+                    text = "Total leave duration: 4 days (05 Dec 2026 – 08 Dec 2026)",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = Blue
+                )
+            }
+        }
     }
 }
