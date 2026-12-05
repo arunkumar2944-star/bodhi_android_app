@@ -12,7 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,8 +34,11 @@ private val DetailBlue = Color(0xFF1769E8)
 fun RequestDetailsScreen(
     request: BodhiRequest?,
     onBack: () -> Unit,
+    onCancelRequest: ((String) -> Unit)? = null,
+    cancelling: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    var showCancelDialog by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -98,6 +101,8 @@ fun RequestDetailsScreen(
                                 Icons.Default.Cancel
                             BodhiRequestStatus.PENDING ->
                                 Icons.Default.PendingActions
+                            BodhiRequestStatus.CANCELLED ->
+                                Icons.Default.DoNotDisturbOn
                         },
                         contentDescription = null,
                         tint = when (request.status) {
@@ -107,6 +112,8 @@ fun RequestDetailsScreen(
                                 Color(0xFFD64154)
                             BodhiRequestStatus.PENDING ->
                                 Color(0xFFC3831F)
+                            BodhiRequestStatus.CANCELLED ->
+                                Color(0xFF64748B)
                         },
                         modifier = Modifier.size(40.dp)
                     )
@@ -190,6 +197,14 @@ fun RequestDetailsScreen(
                         color = DetailMuted,
                         fontSize = 13.sp
                     )
+                } else if (request.status ==
+                    BodhiRequestStatus.CANCELLED
+                ) {
+                    Text(
+                        "You cancelled this request before review.",
+                        color = DetailMuted,
+                        fontSize = 13.sp
+                    )
                 } else {
                     DetailRow(
                         "Reviewed By",
@@ -215,6 +230,31 @@ fun RequestDetailsScreen(
                             ?: "No remarks provided.",
                         color = DetailMuted,
                         fontSize = 13.sp
+                    )
+                }
+            }
+
+            if (request.status == BodhiRequestStatus.PENDING && onCancelRequest != null) {
+                OutlinedButton(
+                    onClick = { showCancelDialog = true },
+                    enabled = !cancelling,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0xFFD64154)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD64154))
+                ) {
+                    Icon(
+                        Icons.Default.Cancel,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (cancelling) "Cancelling…" else "Cancel Request",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
                     )
                 }
             }
@@ -249,6 +289,30 @@ fun RequestDetailsScreen(
                 }
             }
         }
+    }
+
+    if (showCancelDialog && request != null && onCancelRequest != null) {
+        AlertDialog(
+            onDismissRequest = { showCancelDialog = false },
+            title = { Text("Cancel Request?") },
+            text = { Text("Are you sure you want to cancel this pending ${request.type.label.lowercase()} for ${request.requestDate}?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCancelDialog = false
+                        onCancelRequest(request.id)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFD64154))
+                ) {
+                    Text("Yes, Cancel", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelDialog = false }) {
+                    Text("Keep Request")
+                }
+            }
+        )
     }
 }
 

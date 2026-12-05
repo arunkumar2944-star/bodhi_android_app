@@ -1099,7 +1099,15 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                     request = selectedRequest,
                     onBack = {
                         mainNavController.popBackStack()
-                    }
+                    },
+                    onCancelRequest = { id ->
+                        liveModel.cancelRequest(
+                            id = id,
+                            onSuccess = { mainNavController.popBackStack() },
+                            result = ::message
+                        )
+                    },
+                    cancelling = live.submitting
                 )
             }
 

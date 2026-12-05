@@ -39,7 +39,8 @@ enum class BodhiRequestType(val label: String) {
 enum class BodhiRequestStatus(val label: String) {
     PENDING("Pending"),
     APPROVED("Approved"),
-    REJECTED("Rejected")
+    REJECTED("Rejected"),
+    CANCELLED("Cancelled")
 }
 
 data class BodhiRequest(
@@ -72,6 +73,7 @@ private fun statusColor(status: BodhiRequestStatus): Color =
         BodhiRequestStatus.PENDING -> Color(0xFFB96E00)
         BodhiRequestStatus.APPROVED -> Color(0xFF16865C)
         BodhiRequestStatus.REJECTED -> Color(0xFFD64154)
+        BodhiRequestStatus.CANCELLED -> Color(0xFF64748B)
     }
 
 @Composable
@@ -81,6 +83,7 @@ private fun statusBackground(
     BodhiRequestStatus.PENDING -> MaterialTheme.colorScheme.surfaceVariant
     BodhiRequestStatus.APPROVED -> MaterialTheme.colorScheme.surfaceVariant
     BodhiRequestStatus.REJECTED -> MaterialTheme.colorScheme.surfaceVariant
+    BodhiRequestStatus.CANCELLED -> MaterialTheme.colorScheme.surfaceVariant
 }
 
 private fun requestColor(type: BodhiRequestType): Color =

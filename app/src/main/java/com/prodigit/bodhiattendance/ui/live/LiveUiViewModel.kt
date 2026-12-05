@@ -148,6 +148,30 @@ class LiveUiViewModel(application: Application) : AndroidViewModel(application) 
             finally { _state.update { it.copy(submitting = false) } }
         }
     }
+    fun cancelRequest(id: String, onSuccess: () -> Unit = {}, result: (String) -> Unit) {
+        if (_state.value.submitting) return
+        _state.update { it.copy(submitting = true, submissionMessage = "Cancelling request…") }
+        result("Cancelling request…")
+        viewModelScope.launch {
+            try {
+                val token = tokens.usableAccessToken() ?: error("Session or connection unavailable")
+                val response = api.cancelRequest("Bearer $token", id)
+                val body = response.body()
+                check(response.isSuccessful && body?.success == true && body.data?.id == id) {
+                    body?.message ?: "Unable to cancel request (HTTP ${response.code()})"
+                }
+                _state.update { it.copy(submissionMessage = "Request cancelled") }
+                result("Request cancelled")
+                refresh()
+                onSuccess()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                val message = error.message ?: "Unable to cancel request; please retry"
+                _state.update { it.copy(submissionMessage = message) }; result(message)
+            }
+            finally { _state.update { it.copy(submitting = false) } }
+        }
+    }
     suspend fun openNotification(id: String): MobileNotification = lock.withLock {
         val currentGeneration = generation
         val token = tokens.usableAccessToken() ?: error("Session unavailable")

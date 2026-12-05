@@ -10,6 +10,7 @@ interface MobileUiApi {
     @GET("api/v1/attendance/mobile/attendance") suspend fun attendance(@Header("Authorization") token: String): Response<MobileReply<AttendanceReadModel>>
     @GET("api/v1/attendance/mobile/requests") suspend fun requests(@Header("Authorization") token: String): Response<MobileReply<List<MobileRequest>>>
     @POST("api/v1/attendance/mobile/requests") suspend fun submit(@Header("Authorization") token: String, @Body request: MobileRequestSubmission): Response<MobileReply<RequestReceipt>>
+    @PATCH("api/v1/attendance/mobile/requests/{id}/cancel") suspend fun cancelRequest(@Header("Authorization") token: String, @Path("id") id: String): Response<MobileReply<RequestReceipt>>
     @GET("api/v1/attendance/mobile/notifications") suspend fun notifications(@Header("Authorization") token: String): Response<MobileReply<List<MobileNotification>>>
     @GET("api/v1/attendance/mobile/notifications/{id}") suspend fun notificationDetail(@Header("Authorization") token: String, @Path("id") id: String): Response<MobileReply<MobileNotification>>
     @PATCH("api/v1/attendance/mobile/notifications/{id}/read") suspend fun readNotification(@Header("Authorization") token: String, @Path("id") id: String): Response<MobileReply<NotificationReadReceipt>>
