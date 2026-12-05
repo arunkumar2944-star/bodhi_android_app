@@ -20,9 +20,9 @@ val hostedApiUrl = providers.gradleProperty("bodhiApiBaseUrl").orNull?.trim()?.l
     }
     value.trimEnd('/') + "/"
 }
-// Release APKs use the hosted CRM test backend unless explicitly overridden.
+// Release APKs use the hosted V1.1 CRM backend unless explicitly overridden.
 val releaseApiUrl = hostedApiUrl
-    ?: "https://crm-test-backend-phi.vercel.app/"
+    ?: "https://crm-umber-eta.vercel.app/"
 
 require(releaseApiUrl.startsWith("https://")) {
     "RELEASE BUILD FAILED: Production API endpoint MUST use secure HTTPS. Provided: $releaseApiUrl"
@@ -53,9 +53,9 @@ android {
         targetSdk =
             36
 
-        versionCode = 20
+        versionCode = 21
 
-        versionName = "1.0.7"
+        versionName = "1.0.8"
 
         testInstrumentationRunner =
             "androidx.test.runner.AndroidJUnitRunner"
