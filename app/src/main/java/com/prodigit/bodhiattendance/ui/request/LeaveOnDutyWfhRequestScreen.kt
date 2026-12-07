@@ -27,7 +27,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.Locale
 
-private val Blue = Color(0xFF1769E8)
+private val ButtonBlue = Color(0xFF1769E8)
+private val Blue: Color
+    @Composable get() = MaterialTheme.colorScheme.primary
 
 // ============================================================
 // LEAVE / ON DUTY / WORK FROM HOME REQUEST SCREEN
@@ -158,6 +160,14 @@ fun LeaveOnDutyWfhRequestScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Request Type", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ink)
+                val chipColors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    labelColor = muted,
+                    iconColor = muted,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -167,6 +177,7 @@ fun LeaveOnDutyWfhRequestScreen(
                         onClick = { selectedType = "LEAVE" },
                         label = { Text("Leave", maxLines = 1) },
                         leadingIcon = { Icon(Icons.Outlined.EventBusy, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        colors = chipColors,
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
@@ -174,6 +185,7 @@ fun LeaveOnDutyWfhRequestScreen(
                         onClick = { selectedType = "ON_DUTY" },
                         label = { Text("On Duty", maxLines = 1) },
                         leadingIcon = { Icon(Icons.Outlined.BusinessCenter, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        colors = chipColors,
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
@@ -181,6 +193,7 @@ fun LeaveOnDutyWfhRequestScreen(
                         onClick = { selectedType = "WORK_FROM_HOME" },
                         label = { Text("WFH", maxLines = 1) },
                         leadingIcon = { Icon(Icons.Outlined.HomeWork, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        colors = chipColors,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -193,6 +206,20 @@ fun LeaveOnDutyWfhRequestScreen(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedTextColor = ink,
+                    unfocusedTextColor = ink,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                )
+                val subChipColors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    labelColor = muted,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
                 // Subtype for Leave
                 if (selectedType == "LEAVE") {
                     Text("Leave Type", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ink)
@@ -204,18 +231,21 @@ fun LeaveOnDutyWfhRequestScreen(
                             selected = leaveSubtype == "FULL_DAY",
                             onClick = { leaveSubtype = "FULL_DAY" },
                             label = { Text("Full Day", maxLines = 1) },
+                            colors = subChipColors,
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
                             selected = leaveSubtype == "FIRST_HALF",
                             onClick = { leaveSubtype = "FIRST_HALF" },
                             label = { Text("1st Half", maxLines = 1) },
+                            colors = subChipColors,
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
                             selected = leaveSubtype == "SECOND_HALF",
                             onClick = { leaveSubtype = "SECOND_HALF" },
                             label = { Text("2nd Half", maxLines = 1) },
+                            colors = subChipColors,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -285,7 +315,8 @@ fun LeaveOnDutyWfhRequestScreen(
                         onValueChange = { location = it },
                         label = { Text("Duty Location / Client Site") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        colors = fieldColors
                     )
 
                     Row(
@@ -297,14 +328,16 @@ fun LeaveOnDutyWfhRequestScreen(
                             onValueChange = { dutyStartTime = it },
                             label = { Text("Start (HH:mm)") },
                             modifier = Modifier.weight(1f),
-                            singleLine = true
+                            singleLine = true,
+                            colors = fieldColors
                         )
                         OutlinedTextField(
                             value = dutyEndTime,
                             onValueChange = { dutyEndTime = it },
                             label = { Text("End (HH:mm)") },
                             modifier = Modifier.weight(1f),
-                            singleLine = true
+                            singleLine = true,
+                            colors = fieldColors
                         )
                     }
                     if (!validOnDutyTime) {
@@ -328,7 +361,8 @@ fun LeaveOnDutyWfhRequestScreen(
                         })
                     },
                     minLines = 3,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors
                 )
 
                 // Submit Button
@@ -352,7 +386,10 @@ fun LeaveOnDutyWfhRequestScreen(
                         .fillMaxWidth()
                         .height(50.dp),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Blue)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ButtonBlue,
+                        contentColor = Color.White
+                    )
                 ) {
                     Text(
                         text = if (live.submitting) "Submitting Request…" else "Submit Request",
