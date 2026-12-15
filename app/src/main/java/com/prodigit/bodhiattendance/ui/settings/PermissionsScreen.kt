@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.prodigit.bodhiattendance.core.monitoring.BatteryOptimizationHelper
 
 private val Blue = Color(0xFF1769E8)
 private val Ink: Color
@@ -43,7 +44,9 @@ data class PermissionCheck(
     val title: String,
     val description: String,
     val granted: Boolean,
-    val notRequired: Boolean = false
+    val notRequired: Boolean = false,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null
 )
 
 private fun hasPermission(context: Context, name: String): Boolean =
@@ -72,6 +75,22 @@ private fun getPermissionChecks(context: Context): List<PermissionCheck> {
 
     val notificationsRequired = Build.VERSION.SDK_INT >= 33
     val notifications = !notificationsRequired || hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+    val batteryUnrestricted = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
+    val batteryDescription = buildString {
+        append(
+            if (batteryUnrestricted) {
+                "Background battery usage is unrestricted for reliable attendance monitoring"
+            } else {
+                "Set Battery → Unrestricted so automatic attendance is not stopped in background"
+            }
+        )
+        if (!batteryUnrestricted) {
+            BatteryOptimizationHelper.oemGuidanceNote()?.let { note ->
+                append(" ")
+                append(note)
+            }
+        }
+    }
 
     return listOf(
         PermissionCheck("Precise Location", "Fine location permission for GPS-based presence", fine),
@@ -79,6 +98,15 @@ private fun getPermissionChecks(context: Context): List<PermissionCheck> {
             notRequired = !nearbyRequired),
         PermissionCheck("Notifications", "Push notification permission for attendance alerts", notifications,
             notRequired = !notificationsRequired),
+        PermissionCheck(
+            title = "Battery Unrestricted",
+            description = batteryDescription,
+            granted = batteryUnrestricted,
+            actionLabel = if (batteryUnrestricted) null else "Allow Unrestricted",
+            onAction = if (batteryUnrestricted) null else {
+                { BatteryOptimizationHelper.openBatteryOptimizationSettings(context) }
+            }
+        ),
         PermissionCheck("Location Service", "Android device location is turned on", locationEnabled),
         PermissionCheck("Bluetooth Service", "Bluetooth radio is turned on", bluetoothEnabled)
     )
@@ -218,22 +246,39 @@ private fun PermissionStatusCard(check: PermissionCheck) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, Stroke)
     ) {
-        Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = if (okay) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(12.dp)) {
-                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                    Icon(if (okay) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber,
-                        contentDescription = null, tint = statusColor)
+        Column(Modifier.fillMaxWidth().padding(15.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
+                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                        Icon(if (okay) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber,
+                            contentDescription = null, tint = statusColor)
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(check.title, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 13.sp)
+                    Spacer(Modifier.height(3.dp))
+                    Text(check.description, color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
+                }
+                Spacer(Modifier.width(5.dp))
+                Text(status, color = statusColor, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            }
+            if (!okay && check.onAction != null) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = check.onAction,
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Blue.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = check.actionLabel ?: "Open Settings",
+                        color = Blue,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(check.title, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 13.sp)
-                Spacer(Modifier.height(3.dp))
-                Text(check.description, color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
-            }
-            Spacer(Modifier.width(5.dp))
-            Text(status, color = statusColor, fontWeight = FontWeight.Bold, fontSize = 10.sp)
         }
     }
 }

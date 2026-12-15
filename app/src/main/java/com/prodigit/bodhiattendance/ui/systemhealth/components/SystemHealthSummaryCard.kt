@@ -37,8 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-import com.prodigit.bodhiattendance.ui.systemhealth.HealthStatus
 import com.prodigit.bodhiattendance.ui.systemhealth.SystemHealthUiState
+import com.prodigit.bodhiattendance.ui.systemhealth.summarizeSystemHealth
 
 
 // ============================================================
@@ -50,10 +50,8 @@ import com.prodigit.bodhiattendance.ui.systemhealth.SystemHealthUiState
 //
 // This component does not decide individual health states.
 //
-// It only summarizes the HealthItemState values already
-// calculated by SystemHealthViewModel.
-//
-// TOTAL CURRENT CHECKS = 14
+// It summarizes the exact checks rendered on SystemHealthScreen
+// (excluding NOT_REQUIRED / "N/A" items).
 // ============================================================
 
 @Composable
@@ -64,47 +62,14 @@ fun SystemHealthSummaryCard(
     modifier: Modifier = Modifier
 
 ) {
-
-    // GPS and trusted device readiness are evaluated; BLE is optional.
-    // Internet and Sync are operational diagnostics, not prerequisites
-    // for an OFFLINE attendance capture.
-    // Wi-Fi contributes only when VERIFIED assigned office requires it.
-    val healthItems = buildList {
-        add(uiState.locationPermission)
-        add(uiState.backgroundLocationPermission)
-        add(uiState.locationService)
-        add(uiState.gpsIntegrity)
-        add(uiState.registeredDevice)
-        add(uiState.trustedTime)
-        add(uiState.batteryOptimization)
-        add(uiState.attendanceConfiguration)
-        add(uiState.offlineStorage)
-        if (uiState.officeWifiRequirement == true) {
-            add(uiState.officeWifi)
-        }
-        if (uiState.officeBleRequirement == true) {
-            add(uiState.officeBeacon)
-            add(uiState.bluetoothPermission)
-            add(uiState.bluetoothService)
-        }
-    }.filter { it.status != HealthStatus.NOT_REQUIRED }
-
-    val readyCount = healthItems.count { it.status == HealthStatus.READY }
-    val attentionCount = healthItems.count { it.status == HealthStatus.NOT_READY }
-    val pendingCount = healthItems.count {
-        it.status == HealthStatus.NOT_CONFIGURED ||
-            it.status == HealthStatus.CHECKING
-    }
-    val totalCount = healthItems.size
-    val policyPending = uiState.officeWifiRequirement == null || uiState.officeBleRequirement == null
-    val readinessFraction = if (totalCount > 0) {
-        readyCount.toFloat() / totalCount.toFloat()
-    } else 0f
-    val readinessPercent = (readinessFraction * 100).toInt()
-
-    // No claim of full readiness while the assigned office is unknown.
-    val overallReady = attentionCount == 0 &&
-        pendingCount == 0 && !policyPending
+    val summary = summarizeSystemHealth(uiState)
+    val readyCount = summary.readyCount
+    val attentionCount = summary.attentionCount
+    val pendingCount = summary.pendingCount
+    val policyPending = summary.policyPending
+    val readinessFraction = summary.readinessFraction
+    val readinessPercent = summary.readinessPercent
+    val overallReady = summary.overallReady
     val statusColor = when {
         attentionCount > 0 -> MaterialTheme.colorScheme.error
         overallReady -> Color(0xFF16834A)

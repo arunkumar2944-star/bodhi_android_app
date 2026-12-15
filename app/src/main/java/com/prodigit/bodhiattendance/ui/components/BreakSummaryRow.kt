@@ -11,11 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Coffee
-import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.WorkHistory
 import androidx.compose.material3.Card
@@ -29,8 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.prodigit.bodhiattendance.ui.theme.CRMAttendanceTheme
 
 
 // ============================================================
@@ -39,12 +39,6 @@ import androidx.compose.ui.unit.sp
 
 private val WorkBlue =
     Color(0xFF1769E0)
-
-private val TeaBlue =
-    Color(0xFF2589E8)
-
-private val LunchPurple =
-    Color(0xFF8B5CF6)
 
 private val BreakOrange =
     Color(0xFFF59E0B)
@@ -59,11 +53,7 @@ fun BreakSummaryRow(
 
     netWorkHours: String,
 
-    teaBreakDuration: String,
-
-    lunchBreakDuration: String,
-
-    otherBreakDuration: String
+    totalBreakDuration: String
 
 ) {
 
@@ -98,7 +88,7 @@ fun BreakSummaryRow(
 
 
         // ========================================================
-        // FIRST ROW
+        // TWO SUMMARY CARDS: NET WORK & TOTAL BREAK
         // ========================================================
 
         Row(
@@ -132,68 +122,13 @@ fun BreakSummaryRow(
                     Modifier.weight(1f),
 
                 icon =
-                    Icons.Outlined.Coffee,
-
-                title =
-                    "Tea (not classified)",
-
-                value =
-                    teaBreakDuration,
-
-                color =
-                    TeaBlue
-            )
-        }
-
-
-        Spacer(
-            modifier =
-                Modifier.height(10.dp)
-        )
-
-
-        // ========================================================
-        // SECOND ROW
-        // ========================================================
-
-        Row(
-            modifier =
-                Modifier.fillMaxWidth(),
-
-            horizontalArrangement =
-                Arrangement.spacedBy(10.dp)
-        ) {
-
-            SummaryItem(
-                modifier =
-                    Modifier.weight(1f),
-
-                icon =
-                    Icons.Outlined.Restaurant,
-
-                title =
-                    "Lunch (not classified)",
-
-                value =
-                    lunchBreakDuration,
-
-                color =
-                    LunchPurple
-            )
-
-
-            SummaryItem(
-                modifier =
-                    Modifier.weight(1f),
-
-                icon =
                     Icons.Outlined.Timer,
 
                 title =
-                    "Total Breaks",
+                    "Total Break",
 
                 value =
-                    otherBreakDuration,
+                    totalBreakDuration,
 
                 color =
                     BreakOrange
@@ -223,7 +158,7 @@ private fun SummaryItem(
 ) {
 
     Card(
-        modifier = modifier.height(102.dp),
+        modifier = modifier.height(86.dp),
 
         shape =
             RoundedCornerShape(18.dp),
@@ -326,17 +261,16 @@ private fun SummaryItem(
 
                 Spacer(
                     modifier =
-                        Modifier.height(1.dp)
+                        Modifier.height(2.dp)
                 )
 
 
                 Text(
                     text = title,
-                    maxLines = 2,
-                    minLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize =
-                        10.sp,
+                        11.sp,
 
                     color =
                         MaterialTheme
@@ -344,6 +278,19 @@ private fun SummaryItem(
                             .onSurfaceVariant
                 )
             }
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun BreakSummaryRowPreview() {
+    CRMAttendanceTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            BreakSummaryRow(
+                netWorkHours = "6h 45m",
+                totalBreakDuration = "0h 35m"
+            )
         }
     }
 }

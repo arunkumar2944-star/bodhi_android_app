@@ -61,7 +61,8 @@ data class AttendanceEngineEvidence(
     val capturedAtElapsedRealtimeMs: Long,
 
     val observationUncertain: Boolean = false,
-    val arrivalProof: com.prodigit.bodhiattendance.data.remote.dto.attendance.WifiArrivalProof? = null
+    val arrivalProof: com.prodigit.bodhiattendance.data.remote.dto.attendance.WifiArrivalProof? = null,
+    val eveningCheckoutStartElapsedRealtimeMs: Long? = null
 
 ) {
 
@@ -85,7 +86,10 @@ data class AttendanceEngineEvidence(
             observationUncertain = observationUncertain,
 
             capturedAtElapsedRealtimeMs =
-                capturedAtElapsedRealtimeMs
+                capturedAtElapsedRealtimeMs,
+
+            eveningCheckoutStartElapsedRealtimeMs =
+                eveningCheckoutStartElapsedRealtimeMs
         )
     }
 }

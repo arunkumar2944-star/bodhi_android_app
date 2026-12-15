@@ -152,9 +152,15 @@ fun AppMasterHeader(
 
         if (onRefresh != null) {
             IconButton(onClick = onRefresh, enabled = !isRefreshing) {
-                if (isRefreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Outlined.Refresh, contentDescription = "Refresh current page",
-                    tint = MaterialTheme.colorScheme.onSurface)
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = "Refresh current page",
+                    tint = if (isRefreshing) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
             }
         }
 

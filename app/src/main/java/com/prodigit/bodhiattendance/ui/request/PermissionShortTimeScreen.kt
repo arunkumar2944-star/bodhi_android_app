@@ -37,16 +37,21 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import com.prodigit.bodhiattendance.ui.common.mouseWheelScroll
+import com.prodigit.bodhiattendance.ui.theme.isBodhiDarkTheme
 // ======================================================
 // COLORS
 // ======================================================
 
-private val PrimaryBlue = Color(0xFF0866E8)
-private val DeepBlue = Color(0xFF0349AC)
+private val ButtonPrimaryBlue = Color(0xFF0866E8)
+private val GradientDeepBlue = Color(0xFF0349AC)
+private val PrimaryBlue: Color
+    @Composable get() = MaterialTheme.colorScheme.primary
+private val DeepBlue: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurface
 private val LightBlue: Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+    @Composable get() = MaterialTheme.colorScheme.primaryContainer
 private val PageBackground: Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+    @Composable get() = MaterialTheme.colorScheme.background
 private val DarkText: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
 private val SecondaryText: Color
@@ -54,8 +59,10 @@ private val SecondaryText: Color
 private val BorderColor: Color
     @Composable get() = MaterialTheme.colorScheme.outlineVariant
 private val Orange = Color(0xFFFF762D)
+private val OrangeAccent: Color
+    @Composable get() = if (isBodhiDarkTheme) Color(0xFFFBBF24) else Color(0xFFC55417)
 private val OrangeLight: Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+    @Composable get() = Orange.copy(alpha = if (isBodhiDarkTheme) 0.14f else 0.10f)
 // ======================================================
 // MODELS
 // ======================================================
@@ -180,7 +187,7 @@ fun PermissionShortTimeScreen(
                 ),
                 border = BorderStroke(
                     1.dp,
-                    Color(0xFFFFDCC7)
+                    Orange.copy(alpha = if (isBodhiDarkTheme) 0.35f else 0.30f)
                 )
             ) {
 
@@ -220,7 +227,7 @@ fun PermissionShortTimeScreen(
 
                         Text(
                             "Allowed only for 30–60 minutes",
-                            color = Color(0xFFC55417),
+                            color = OrangeAccent,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
@@ -379,8 +386,14 @@ fun PermissionShortTimeScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = PrimaryBlue,
                     unfocusedBorderColor = BorderColor,
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedTextColor = DarkText,
+                    unfocusedTextColor = DarkText,
+                    focusedPlaceholderColor = SecondaryText,
+                    unfocusedPlaceholderColor = SecondaryText,
+                    focusedSupportingTextColor = SecondaryText,
+                    unfocusedSupportingTextColor = SecondaryText
                 ),
                 supportingText = {
                     Text(
@@ -398,7 +411,7 @@ fun PermissionShortTimeScreen(
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = LightBlue
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             ) {
 
@@ -442,7 +455,14 @@ fun PermissionShortTimeScreen(
             // SUBMIT BUTTON
             // ==============================================
 
-            submission.submissionMessage?.let { Text(it) }
+            submission.submissionMessage?.let {
+                Text(
+                    it,
+                    color = DarkText,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
             Button(
                 enabled = !submission.submitting,
                 onClick = {
@@ -473,7 +493,8 @@ fun PermissionShortTimeScreen(
                     .height(56.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PrimaryBlue
+                    containerColor = ButtonPrimaryBlue,
+                    contentColor = Color.White
                 ),
                 elevation = ButtonDefaults.buttonElevation(
                     defaultElevation = 5.dp
@@ -512,8 +533,8 @@ private fun PermissionHeader(
             .background(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        DeepBlue,
-                        PrimaryBlue,
+                        GradientDeepBlue,
+                        ButtonPrimaryBlue,
                         Color(0xFF4097FF)
                     )
                 )
@@ -555,7 +576,7 @@ private fun PermissionHeader(
 
                 Text(
                     "Late arrival or early leave request",
-                    color = MaterialTheme.colorScheme.surface,
+                    color = Color.White.copy(alpha = 0.85f),
                     fontSize = 12.sp
                 )
             }
@@ -616,7 +637,7 @@ private fun PermissionSelectionCard(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor =
-                if (selected) LightBlue else Color.White
+                if (selected) LightBlue else MaterialTheme.colorScheme.surface
         ),
         border = BorderStroke(
             if (selected) 1.5.dp else 1.dp,
@@ -643,7 +664,7 @@ private fun PermissionSelectionCard(
                         .clip(CircleShape)
                         .background(
                             if (selected)
-                                MaterialTheme.colorScheme.outlineVariant
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
                             else
                                 OrangeLight
                         ),
@@ -789,7 +810,7 @@ private fun DurationOption(
         shape = RoundedCornerShape(13.dp),
         colors = CardDefaults.cardColors(
             containerColor =
-                if (selected) LightBlue else Color.White
+                if (selected) LightBlue else MaterialTheme.colorScheme.surface
         ),
         border = BorderStroke(
             if (selected) 1.5.dp else 1.dp,
@@ -810,7 +831,7 @@ private fun DurationOption(
             Text(
                 "$minutes",
                 color =
-                    if (selected) DeepBlue else DarkText,
+                    if (selected) MaterialTheme.colorScheme.onPrimaryContainer else DarkText,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp
             )

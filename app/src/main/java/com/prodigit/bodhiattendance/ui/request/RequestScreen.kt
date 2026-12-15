@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.BusinessCenter
+import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Description
@@ -39,15 +40,22 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material.icons.outlined.Work
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.prodigit.bodhiattendance.ui.theme.isBodhiDarkTheme
 
 
 // ============================================================
@@ -89,7 +98,9 @@ enum class EmployeeRequestStatus {
 
     APPROVED,
 
-    REJECTED
+    REJECTED,
+
+    CANCELLED
 }
 
 
@@ -141,7 +152,11 @@ fun RequestScreen(
 
     onViewAllRequestsClick: () -> Unit = {},
 
-    onRequestClick: (EmployeeRequestItem) -> Unit = {}
+    onRequestClick: (EmployeeRequestItem) -> Unit = {},
+
+    onCancelRequest: ((EmployeeRequestItem) -> Unit)? = null,
+
+    cancelling: Boolean = false
 
 ) {
 
@@ -150,11 +165,25 @@ fun RequestScreen(
         com.prodigit.bodhiattendance.ui.live.DataUnavailable("Requests", live.errors["requests"] ?: live.errors["all"], live.loading)
         return
     }
+    var requestToCancel by remember { mutableStateOf<EmployeeRequestItem?>(null) }
+    val cancelDangerColor = if (isBodhiDarkTheme) Color(0xFFFB7185) else Color(0xFFD64154)
     val requests = live.requests.mapNotNull { item ->
         val type = EmployeeRequestType.entries.firstOrNull { it.name == item.type } ?: return@mapNotNull null
         val status = EmployeeRequestStatus.entries.firstOrNull { it.name == item.status } ?: return@mapNotNull null
-        EmployeeRequestItem(item.id, type, item.type.replace('_', ' '),
-            com.prodigit.bodhiattendance.ui.live.displayDate(item.requestDate), item.description, status)
+        val prettyTitle = when (type) {
+            EmployeeRequestType.REGULARIZATION -> "Attendance Regularization"
+            EmployeeRequestType.PERMISSION -> "Permission / Short-Time"
+            EmployeeRequestType.ATTENDANCE_ISSUE -> "Attendance Issue"
+            EmployeeRequestType.LEAVE -> "Leave Request"
+            EmployeeRequestType.ON_DUTY -> "On Duty Request"
+            EmployeeRequestType.WORK_FROM_HOME -> "Work From Home"
+        }
+        val formattedDate = if (!item.endDate.isNullOrBlank() && item.endDate != item.requestDate) {
+            "${com.prodigit.bodhiattendance.ui.live.displayDate(item.requestDate)} → ${com.prodigit.bodhiattendance.ui.live.displayDate(item.endDate)}"
+        } else {
+            com.prodigit.bodhiattendance.ui.live.displayDate(item.requestDate)
+        }
+        EmployeeRequestItem(item.id, type, prettyTitle, formattedDate, item.description, status)
     }
 
     val pendingCount =
@@ -261,7 +290,7 @@ fun RequestScreen(
                     "Leave • On Duty • Work From Home",
 
                 accent =
-                    Color(0xFF1E88E5),
+                    if (isBodhiDarkTheme) Color(0xFF60A5FA) else Color(0xFF1E88E5),
 
                 lightAccent =
                     MaterialTheme.colorScheme.surfaceVariant,
@@ -293,7 +322,7 @@ fun RequestScreen(
                     "Check-in • Check-out • Break • Attendance status",
 
                 accent =
-                    Color(
+                    if (isBodhiDarkTheme) Color(0xFF7AA7FF) else Color(
                         0xFF156FE8
                     ),
 
@@ -327,7 +356,7 @@ fun RequestScreen(
                     "30 • 45 • 60 minutes only",
 
                 accent =
-                    Color(
+                    if (isBodhiDarkTheme) Color(0xFFFBBF24) else Color(
                         0xFFF09318
                     ),
 
@@ -361,7 +390,7 @@ fun RequestScreen(
                     "GPS • BLE • Sync • Device • Recording",
 
                 accent =
-                    Color(
+                    if (isBodhiDarkTheme) Color(0xFF34D399) else Color(
                         0xFF0A9F5A
                     ),
 
@@ -466,9 +495,7 @@ fun RequestScreen(
                                 "View All",
 
                             color =
-                                Color(
-                                    0xFF1267DF
-                                ),
+                                MaterialTheme.colorScheme.primary,
 
                             fontSize =
                                 11.sp,
@@ -500,9 +527,7 @@ fun RequestScreen(
                                 ),
 
                             tint =
-                                Color(
-                                    0xFF1267DF
-                                )
+                                MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -549,7 +574,7 @@ fun RequestScreen(
 
         requests.forEach { request ->
 
-            item {
+            item(key = request.id) {
 
                 ModernRecentRequestCard(
 
@@ -561,7 +586,18 @@ fun RequestScreen(
                         onRequestClick(
                             request
                         )
-                    }
+                    },
+
+                    onCancelClick = if (
+                        RequestCancellationPolicy.canCancel(request.status) &&
+                        onCancelRequest != null
+                    ) {
+                        { requestToCancel = request }
+                    } else {
+                        null
+                    },
+
+                    cancelling = cancelling
                 )
             }
         }
@@ -576,6 +612,38 @@ fun RequestScreen(
                     )
             )
         }
+    }
+
+    val activeCancelTarget = requestToCancel
+        ?.let { target -> requests.firstOrNull { it.id == target.id } }
+        ?.takeIf { RequestCancellationPolicy.canCancel(it.status) }
+
+    if (activeCancelTarget != null && onCancelRequest != null) {
+        AlertDialog(
+            onDismissRequest = { requestToCancel = null },
+            title = { Text("Cancel Request?") },
+            text = {
+                Text(
+                    "Are you sure you want to cancel this pending ${activeCancelTarget.title.lowercase()} for ${activeCancelTarget.date}?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        requestToCancel = null
+                        onCancelRequest(activeCancelTarget)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = cancelDangerColor)
+                ) {
+                    Text("Yes, Cancel", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { requestToCancel = null }) {
+                    Text("Keep Request")
+                }
+            }
+        )
     }
 }
 
@@ -654,9 +722,7 @@ private fun RequestHeroCard(
         colors =
             CardDefaults.cardColors(
 
-                containerColor = MaterialTheme.colorScheme.surface.copy(
-                        alpha = 0.88f
-                    )
+                containerColor = MaterialTheme.colorScheme.surface
             ),
 
         border =
@@ -674,7 +740,6 @@ private fun RequestHeroCard(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(
                         18.dp
                     )
@@ -709,9 +774,7 @@ private fun RequestHeroCard(
                         ),
 
                     color =
-                        Color(
-                            0xFFE2F0FF
-                        )
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (isBodhiDarkTheme) 0.18f else 0.12f)
 
                 ) {
 
@@ -736,9 +799,7 @@ private fun RequestHeroCard(
                                 ),
 
                             tint =
-                                Color(
-                                    0xFF1267DF
-                                )
+                                MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -799,6 +860,7 @@ private fun RequestHeroCard(
                 }
 
 
+                val reviewedTone = if (isBodhiDarkTheme) Color(0xFF34D399) else Color(0xFF087B38)
                 Surface(
 
                     shape =
@@ -807,9 +869,7 @@ private fun RequestHeroCard(
                         ),
 
                     color =
-                        Color(
-                            0xFFE6F7EC
-                        )
+                        reviewedTone.copy(alpha = if (isBodhiDarkTheme) 0.18f else 0.12f)
 
                 ) {
 
@@ -840,9 +900,7 @@ private fun RequestHeroCard(
                                 ),
 
                             tint =
-                                Color(
-                                    0xFF0A9143
-                                )
+                                reviewedTone
                         )
 
 
@@ -861,9 +919,7 @@ private fun RequestHeroCard(
                                 "CRM Reviewed",
 
                             color =
-                                Color(
-                                    0xFF087B38
-                                ),
+                                reviewedTone,
 
                             fontSize =
                                 9.sp,
@@ -940,9 +996,7 @@ private fun RequestHeroCard(
                         "Total Requests",
 
                     accent =
-                        Color(
-                            0xFF1267DF
-                        ),
+                        MaterialTheme.colorScheme.primary,
 
                     background =
                         MaterialTheme.colorScheme.surfaceVariant
@@ -963,9 +1017,7 @@ private fun RequestHeroCard(
                         "Awaiting Decision",
 
                     accent =
-                        Color(
-                            0xFFE68A12
-                        ),
+                        if (isBodhiDarkTheme) Color(0xFFFBBF24) else Color(0xFFE68A12),
 
                     background =
                         MaterialTheme.colorScheme.surfaceVariant
@@ -1204,7 +1256,7 @@ private fun PremiumRequestCard(
                         16.dp
                     ),
 
-                color = MaterialTheme.colorScheme.surfaceVariant
+                color = accent.copy(alpha = if (isBodhiDarkTheme) 0.16f else 0.11f)
 
             ) {
 
@@ -1308,7 +1360,7 @@ private fun PremiumRequestCard(
                             50
                         ),
 
-                    color = MaterialTheme.colorScheme.surfaceVariant
+                    color = accent.copy(alpha = if (isBodhiDarkTheme) 0.16f else 0.11f)
 
                 ) {
 
@@ -1355,9 +1407,7 @@ private fun PremiumRequestCard(
                     CircleShape,
 
                 color =
-                    Color(
-                        0xFFF4F7FC
-                    )
+                    accent.copy(alpha = if (isBodhiDarkTheme) 0.16f else 0.11f)
 
             ) {
 
@@ -1476,6 +1526,10 @@ private fun RequestAnalyticsCard(
 
             ) {
 
+                val pendingTone = if (isBodhiDarkTheme) Color(0xFFFBBF24) else Color(0xFFE88E14)
+                val approvedTone = if (isBodhiDarkTheme) Color(0xFF34D399) else Color(0xFF08954A)
+                val rejectedTone = if (isBodhiDarkTheme) Color(0xFFFB7185) else Color(0xFFE43B4D)
+
                 AnalyticsItem(
 
                     modifier =
@@ -1493,14 +1547,10 @@ private fun RequestAnalyticsCard(
                         pending,
 
                     accent =
-                        Color(
-                            0xFFE88E14
-                        ),
+                        pendingTone,
 
                     background =
-                        Color(
-                            0xFFFFF3DD
-                        )
+                        pendingTone.copy(alpha = if (isBodhiDarkTheme) 0.15f else 0.10f)
                 )
 
 
@@ -1521,14 +1571,10 @@ private fun RequestAnalyticsCard(
                         approved,
 
                     accent =
-                        Color(
-                            0xFF08954A
-                        ),
+                        approvedTone,
 
                     background =
-                        Color(
-                            0xFFE7F8ED
-                        )
+                        approvedTone.copy(alpha = if (isBodhiDarkTheme) 0.15f else 0.10f)
                 )
 
 
@@ -1549,14 +1595,10 @@ private fun RequestAnalyticsCard(
                         rejected,
 
                     accent =
-                        Color(
-                            0xFFE43B4D
-                        ),
+                        rejectedTone,
 
                     background =
-                        Color(
-                            0xFFFFE9EC
-                        )
+                        rejectedTone.copy(alpha = if (isBodhiDarkTheme) 0.15f else 0.10f)
                 )
             }
         }
@@ -1595,7 +1637,9 @@ private fun AnalyticsItem(
                 16.dp
             ),
 
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = background,
+
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f))
     ) {
 
         Column(
@@ -1677,7 +1721,11 @@ private fun ModernRecentRequestCard(
 
     request: EmployeeRequestItem,
 
-    onClick: () -> Unit
+    onClick: () -> Unit,
+
+    onCancelClick: (() -> Unit)? = null,
+
+    cancelling: Boolean = false
 
 ) {
 
@@ -1685,6 +1733,7 @@ private fun ModernRecentRequestCard(
         requestVisual(
             request.type
         )
+    val cancelDanger = if (isBodhiDarkTheme) Color(0xFFFB7185) else Color(0xFFD64154)
 
 
     Card(
@@ -1714,9 +1763,7 @@ private fun ModernRecentRequestCard(
         border =
             BorderStroke(
                 1.dp,
-                Color(
-                    0xFFE3E9F4
-                )
+                MaterialTheme.colorScheme.outlineVariant
             ),
 
         elevation =
@@ -1812,9 +1859,7 @@ private fun ModernRecentRequestCard(
                             request.title,
 
                         color =
-                            Color(
-                                0xFF151E47
-                            ),
+                            MaterialTheme.colorScheme.onSurface,
 
                         fontSize =
                             13.sp,
@@ -1830,9 +1875,7 @@ private fun ModernRecentRequestCard(
                             request.date,
 
                         color =
-                            Color(
-                                0xFF7B839A
-                            ),
+                            MaterialTheme.colorScheme.onSurfaceVariant,
 
                         fontSize =
                             10.sp
@@ -1853,9 +1896,7 @@ private fun ModernRecentRequestCard(
                             request.description,
 
                         color =
-                            Color(
-                                0xFF626B85
-                            ),
+                            MaterialTheme.colorScheme.onSurfaceVariant,
 
                         fontSize =
                             10.sp,
@@ -1883,9 +1924,7 @@ private fun ModernRecentRequestCard(
 
             HorizontalDivider(
                 color =
-                    Color(
-                        0xFFEEF1F6
-                    )
+                    MaterialTheme.colorScheme.outlineVariant
             )
 
 
@@ -1918,9 +1957,7 @@ private fun ModernRecentRequestCard(
                         ),
 
                     tint =
-                        Color(
-                            0xFF8790A6
-                        )
+                        MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
 
@@ -1964,10 +2001,35 @@ private fun ModernRecentRequestCard(
                         ),
 
                     tint =
-                        Color(
-                            0xFF7C85A0
-                        )
+                        MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (RequestCancellationPolicy.canCancel(request.status) && onCancelClick != null) {
+                OutlinedButton(
+                    onClick = onCancelClick,
+                    enabled = !cancelling,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                        .height(38.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, cancelDanger),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = cancelDanger),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Cancel,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (cancelling) "Cancelling…" else "Cancel Request",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
@@ -1985,66 +2047,34 @@ private fun StatusChip(
 
 ) {
 
+    val dark = isBodhiDarkTheme
     val text: String
     val accent: Color
-    val background: Color
-
 
     when (
         status
     ) {
 
         EmployeeRequestStatus.PENDING -> {
-
-            text =
-                "Pending"
-
-            accent =
-                Color(
-                    0xFFD9850E
-                )
-
-            background =
-                Color(
-                    0xFFFFF1CE
-                )
+            text = "Pending"
+            accent = if (dark) Color(0xFFFBBF24) else Color(0xFFD9850E)
         }
-
 
         EmployeeRequestStatus.APPROVED -> {
-
-            text =
-                "Approved"
-
-            accent =
-                Color(
-                    0xFF07893E
-                )
-
-            background =
-                Color(
-                    0xFFE2F7E9
-                )
+            text = "Approved"
+            accent = if (dark) Color(0xFF34D399) else Color(0xFF07893E)
         }
-
 
         EmployeeRequestStatus.REJECTED -> {
+            text = "Rejected"
+            accent = if (dark) Color(0xFFFB7185) else Color(0xFFE12F43)
+        }
 
-            text =
-                "Rejected"
-
-            accent =
-                Color(
-                    0xFFE12F43
-                )
-
-            background =
-                Color(
-                    0xFFFFE5E9
-                )
+        EmployeeRequestStatus.CANCELLED -> {
+            text = "Cancelled"
+            accent = if (dark) Color(0xFF94A3B8) else Color(0xFF64748B)
         }
     }
-
 
     Surface(
 
@@ -2053,7 +2083,7 @@ private fun StatusChip(
                 50
             ),
 
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = accent.copy(alpha = if (dark) 0.18f else 0.12f)
     ) {
 
         Text(
@@ -2104,89 +2134,41 @@ private fun requestVisual(
     type: EmployeeRequestType
 
 ): RequestVisual {
+    val dark = isBodhiDarkTheme
+    val alpha = if (dark) 0.16f else 0.12f
 
     return when (
         type
     ) {
 
-        EmployeeRequestType.REGULARIZATION ->
+        EmployeeRequestType.REGULARIZATION -> {
+            val c = if (dark) Color(0xFF7AA7FF) else Color(0xFF156FE8)
+            RequestVisual(Icons.Outlined.FactCheck, c, c.copy(alpha = alpha))
+        }
 
-            RequestVisual(
-                icon =
-                    Icons.Outlined.FactCheck,
-                accent =
-                    Color(
-                        0xFF156FE8
-                    ),
-                background =
-                    MaterialTheme.colorScheme.surfaceVariant
-            )
+        EmployeeRequestType.PERMISSION -> {
+            val c = if (dark) Color(0xFFFBBF24) else Color(0xFFF09318)
+            RequestVisual(Icons.Outlined.AccessTime, c, c.copy(alpha = alpha))
+        }
 
+        EmployeeRequestType.ATTENDANCE_ISSUE -> {
+            val c = if (dark) Color(0xFF34D399) else Color(0xFF0A9F5A)
+            RequestVisual(Icons.Outlined.SyncProblem, c, c.copy(alpha = alpha))
+        }
 
-        EmployeeRequestType.PERMISSION ->
+        EmployeeRequestType.LEAVE -> {
+            val c = if (dark) Color(0xFFFB7185) else Color(0xFFE53935)
+            RequestVisual(Icons.Outlined.DateRange, c, c.copy(alpha = alpha))
+        }
 
-            RequestVisual(
-                icon =
-                    Icons.Outlined.AccessTime,
-                accent =
-                    Color(
-                        0xFFF09318
-                    ),
-                background =
-                    MaterialTheme.colorScheme.surfaceVariant
-            )
+        EmployeeRequestType.ON_DUTY -> {
+            val c = if (dark) Color(0xFF60A5FA) else Color(0xFF1E88E5)
+            RequestVisual(Icons.Outlined.Work, c, c.copy(alpha = alpha))
+        }
 
-
-        EmployeeRequestType.ATTENDANCE_ISSUE ->
-
-            RequestVisual(
-                icon =
-                    Icons.Outlined.SyncProblem,
-                accent =
-                    Color(
-                        0xFF0A9F5A
-                    ),
-                background =
-                    MaterialTheme.colorScheme.surfaceVariant
-            )
-
-        EmployeeRequestType.LEAVE ->
-
-            RequestVisual(
-                icon =
-                    Icons.Outlined.DateRange,
-                accent =
-                    Color(
-                        0xFFE53935
-                    ),
-                background =
-                    MaterialTheme.colorScheme.surfaceVariant
-            )
-
-        EmployeeRequestType.ON_DUTY ->
-
-            RequestVisual(
-                icon =
-                    Icons.Outlined.Work,
-                accent =
-                    Color(
-                        0xFF1E88E5
-                    ),
-                background =
-                    MaterialTheme.colorScheme.surfaceVariant
-            )
-
-        EmployeeRequestType.WORK_FROM_HOME ->
-
-            RequestVisual(
-                icon =
-                    Icons.Outlined.Home,
-                accent =
-                    Color(
-                        0xFF8E24AA
-                    ),
-                background =
-                    MaterialTheme.colorScheme.surfaceVariant
-            )
+        EmployeeRequestType.WORK_FROM_HOME -> {
+            val c = if (dark) Color(0xFFC084FC) else Color(0xFF8E24AA)
+            RequestVisual(Icons.Outlined.Home, c, c.copy(alpha = alpha))
+        }
     }
 }

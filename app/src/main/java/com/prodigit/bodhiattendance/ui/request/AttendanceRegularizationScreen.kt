@@ -41,12 +41,15 @@ import java.util.Locale
 // BODHI COLORS
 // =======================================================
 
-private val RegularizationBlue = Color(0xFF1769E8)
-private val RegularizationDark = Color(0xFF0B438F)
+private val RegularizationButtonBlue = Color(0xFF1769E8)
+private val RegularizationBlue: Color
+    @Composable get() = MaterialTheme.colorScheme.primary
+private val RegularizationDark: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurface
 private val RegularizationLight: Color
     @Composable get() = MaterialTheme.colorScheme.surfaceVariant
 private val RegularizationBackground: Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+    @Composable get() = MaterialTheme.colorScheme.background
 private val RegularizationText: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
 private val RegularizationMuted: Color
@@ -177,7 +180,7 @@ fun AttendanceRegularizationScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(vertical = 8.dp, horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -185,7 +188,7 @@ fun AttendanceRegularizationScreen(
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = RegularizationDark
+                    tint = RegularizationText
                 )
             }
 
@@ -425,8 +428,14 @@ fun AttendanceRegularizationScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = RegularizationBlue,
                     unfocusedBorderColor = RegularizationBorder,
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedTextColor = RegularizationText,
+                    unfocusedTextColor = RegularizationText,
+                    focusedPlaceholderColor = RegularizationMuted,
+                    unfocusedPlaceholderColor = RegularizationMuted,
+                    focusedSupportingTextColor = RegularizationMuted,
+                    unfocusedSupportingTextColor = RegularizationMuted
                 )
             )
 
@@ -545,7 +554,13 @@ fun AttendanceRegularizationScreen(
             // SUBMIT REQUEST
             // ============================================
 
-            submission.submissionMessage?.let { Text(it) }
+            submission.submissionMessage?.let {
+                Text(
+                    it,
+                    color = RegularizationText,
+                    fontSize = 13.sp
+                )
+            }
             Button(
                 enabled = !submission.submitting,
                 onClick = {
@@ -583,7 +598,8 @@ fun AttendanceRegularizationScreen(
                     .fillMaxWidth()
                     .height(54.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RegularizationBlue
+                    containerColor = RegularizationButtonBlue,
+                    contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(15.dp)
             ) {

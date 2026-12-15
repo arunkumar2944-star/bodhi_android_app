@@ -8,7 +8,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -36,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.prodigit.bodhiattendance.core.monitoring.BatteryOptimizationHelper
 
 private val BatteryBlue = Color(0xFF1769E8)
 private val BatteryInk: Color
@@ -179,29 +179,38 @@ fun BatteryOptimizationScreen(
         }
 
         item {
+            val hasOemSettings = remember {
+                BatteryOptimizationHelper.hasOemBackgroundSettings(context)
+            }
+            val stepHint = remember { BatteryOptimizationHelper.batteryStepInstruction() }
+            val oemNote = remember { BatteryOptimizationHelper.oemGuidanceNote() }
             Text("Device settings", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = BatteryInk)
             Spacer(Modifier.height(8.dp))
             BatteryPanel {
-                Button(
-                    onClick = {
-                        launchSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    },
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BatteryBlue)
-                ) {
-                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Open Battery Optimization Settings")
+                if (status.dozeExempt != true) {
+                    Button(
+                        onClick = {
+                            settingsError = null
+                            if (!BatteryOptimizationHelper.openBatteryOptimizationSettings(context)) {
+                                settingsError = "This settings page is unavailable on your device. Open Android Settings and search for Battery or App battery usage."
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BatteryBlue)
+                    ) {
+                        Icon(Icons.Outlined.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Allow Unrestricted Battery")
+                    }
+                    Spacer(Modifier.height(9.dp))
                 }
-                Spacer(Modifier.height(9.dp))
                 OutlinedButton(
                     onClick = {
-                        launchSettings(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.parse("package:${context.packageName}")
-                            }
-                        )
+                        settingsError = null
+                        if (!BatteryOptimizationHelper.openAppBatteryDetailsSettings(context)) {
+                            settingsError = "This settings page is unavailable on your device. Open Android Settings and search for Battery or App battery usage."
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     border = BorderStroke(1.dp, BatteryBorder),
@@ -211,11 +220,49 @@ fun BatteryOptimizationScreen(
                     Spacer(Modifier.width(6.dp))
                     Text("Open App Info / App Battery Usage", color = BatteryBlue)
                 }
+                Spacer(Modifier.height(9.dp))
+                OutlinedButton(
+                    onClick = {
+                        launchSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    border = BorderStroke(1.dp, BatteryBorder),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp), tint = BatteryBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Battery Optimization Settings", color = BatteryBlue)
+                }
+                if (hasOemSettings) {
+                    Spacer(Modifier.height(9.dp))
+                    OutlinedButton(
+                        onClick = {
+                            settingsError = null
+                            if (!BatteryOptimizationHelper.openOemBackgroundSettings(context)) {
+                                settingsError = "Device background power manager could not be opened directly."
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        border = BorderStroke(1.dp, BatteryBorder),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(18.dp), tint = BatteryBlue)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open Device Background Settings", color = BatteryBlue)
+                    }
+                }
                 Text(
-                    "Settings names differ by manufacturer. If available, review background battery restrictions for this app. Android may require employee approval.",
+                    stepHint,
                     modifier = Modifier.padding(top = 10.dp),
                     color = BatteryMuted, fontSize = 11.sp, lineHeight = 16.sp
                 )
+                if (oemNote != null) {
+                    Text(
+                        oemNote,
+                        modifier = Modifier.padding(top = 6.dp),
+                        color = BatteryMuted, fontSize = 11.sp, lineHeight = 16.sp
+                    )
+                }
             }
         }
 

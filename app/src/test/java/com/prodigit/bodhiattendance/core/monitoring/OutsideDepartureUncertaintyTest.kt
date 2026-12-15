@@ -108,6 +108,20 @@ class OutsideDepartureUncertaintyTest {
     }
 
     @Test
+    fun `ON_BREAK return with verified office Wi-Fi inside geofence accepts up to 50m indoor GPS accuracy`() {
+        assertTrue(
+            AutomaticAttendanceEvaluator.isAccuracyAcceptableForEvaluation(
+                accuracyMeters = 38.0,
+                crmAccuracyLimit = 25.0,
+                distanceMeters = 18.0,
+                geofenceRadiusMeters = 30.0,
+                attendanceState = AttendanceState.ON_BREAK,
+                wifiVerified = true
+            )
+        )
+    }
+
+    @Test
     fun `very noisy GPS above 50m or overlapping geofence remains rejected`() {
         assertFalse(
             AutomaticAttendanceEvaluator.isAccuracyAcceptableForEvaluation(

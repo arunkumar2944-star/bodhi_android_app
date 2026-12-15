@@ -79,7 +79,7 @@ class BodhiFirebaseMessagingService : FirebaseMessagingService() {
         )
 
         val builder = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_bodhi)
             .setContentTitle(title)
             .setContentText(message)
             .setAutoCancel(true)

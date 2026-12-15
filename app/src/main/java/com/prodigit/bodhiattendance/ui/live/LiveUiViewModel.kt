@@ -24,6 +24,7 @@ import java.util.UUID
 /** Display data is memory-only. Refresh cannot delete durable attendance or credentials. */
 data class LiveUiState(
     val loading: Boolean = true,
+    val refreshEpoch: Int = 0,
     val profile: MobileProfile? = null,
     val attendance: AttendanceReadModel? = null,
     val configuration: com.prodigit.bodhiattendance.data.remote.dto.attendance.AttendanceConfigDataDto? = null,
@@ -150,6 +151,13 @@ class LiveUiViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun cancelRequest(id: String, onSuccess: () -> Unit = {}, result: (String) -> Unit) {
         if (_state.value.submitting) return
+        val existing = _state.value.requests?.firstOrNull { it.id == id }
+        if (existing != null && !com.prodigit.bodhiattendance.ui.requests.RequestCancellationPolicy.canCancel(existing.status)) {
+            val blockedMessage = com.prodigit.bodhiattendance.ui.requests.RequestCancellationPolicy.rejectionMessageFor(existing.status)
+            _state.update { it.copy(submissionMessage = blockedMessage) }
+            result(blockedMessage)
+            return
+        }
         _state.update { it.copy(submitting = true, submissionMessage = "Cancelling request…") }
         result("Cancelling request…")
         viewModelScope.launch {
@@ -157,8 +165,16 @@ class LiveUiViewModel(application: Application) : AndroidViewModel(application) 
                 val token = tokens.usableAccessToken() ?: error("Session or connection unavailable")
                 val response = api.cancelRequest("Bearer $token", id)
                 val body = response.body()
-                check(response.isSuccessful && body?.success == true && body.data?.id == id) {
-                    body?.message ?: "Unable to cancel request (HTTP ${response.code()})"
+                if (!response.isSuccessful || body?.success != true || body.data?.id != id) {
+                    val serverMessage = body?.message ?: runCatching {
+                        val raw = response.errorBody()?.string()
+                        raw?.takeIf { it.isNotBlank() }?.let {
+                            org.json.JSONObject(it).optString("message").takeIf { msg -> msg.isNotBlank() }
+                        }
+                    }.getOrNull()
+                    // Refresh so if CRM just approved/rejected this request, the UI updates immediately.
+                    runCatching { refresh() }
+                    error(serverMessage ?: "Unable to cancel request (HTTP ${response.code()})")
                 }
                 _state.update { it.copy(submissionMessage = "Request cancelled") }
                 result("Request cancelled")
@@ -197,9 +213,50 @@ class LiveUiViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { previous ->
             val userId = session.getUserId()
             val deviceId = DeviceIdManager(getApplication<Application>()).getDeviceId()
-            LiveUiState(localEvents = previous.localEvents?.filter { it.userId == userId && it.deviceId == deviceId }, submitting = previous.submitting, submissionMessage = previous.submissionMessage)
+            LiveUiState(
+                refreshEpoch = previous.refreshEpoch + 1,
+                localEvents = previous.localEvents?.filter { it.userId == userId && it.deviceId == deviceId },
+                submitting = previous.submitting,
+                submissionMessage = previous.submissionMessage
+            )
         }
-        viewModelScope.launch { refresh() }
+        viewModelScope.launch { manualRefresh() }
+    }
+
+    /**
+     * Full user-triggered page & state refresh:
+     * 1. Displays the centered launch orbit loading animation (`loading = true`).
+     * 2. Flushes/syncs pending local Room attendance events and daily eligibility (`AttendanceBackgroundSync`).
+     * 3. Wakes & reconciles live attendance monitoring service / engine runtime state.
+     * 4. Reloads all CRM UI endpoints (configuration, attendance, requests, notifications, onDuty, profile).
+     */
+    suspend fun manualRefresh() {
+        val app = getApplication<Application>()
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        _state.update { it.copy(loading = true, refreshEpoch = it.refreshEpoch + 1) }
+        try {
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(6_000L) {
+                    runCatching {
+                        com.prodigit.bodhiattendance.core.monitoring.AttendanceBackgroundSync.run(
+                            app,
+                            diagnostics = false
+                        )
+                    }
+                }
+            }
+            runCatching {
+                com.prodigit.bodhiattendance.core.monitoring.AttendanceMonitorStartGate.onActivityResumed(app)
+                com.prodigit.bodhiattendance.core.monitoring.AttendanceVerificationSignals.request("Manual header refresh")
+            }
+            refresh()
+            val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+            if (elapsed < 450L) {
+                delay(450L - elapsed)
+            }
+        } finally {
+            _state.update { it.copy(loading = false) }
+        }
     }
 }
 fun displayTime(ms: Long?): String = ms?.let { DateTimeFormatter.ofPattern("hh:mm a", java.util.Locale.ENGLISH).withZone(ZoneId.of("Asia/Kolkata")).format(Instant.ofEpochMilli(it)) } ?: "--"

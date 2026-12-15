@@ -4,6 +4,7 @@ package com.prodigit.bodhiattendance.ui.requests
 import androidx.compose.material3.MaterialTheme
 
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,23 +32,27 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import com.prodigit.bodhiattendance.ui.theme.isBodhiDarkTheme
 
 // ====================================================
 // COLORS
 // ====================================================
 
 private val IssueGreen = Color(0xFF15976D)
-private val IssueDarkGreen = Color(0xFF087A59)
-private val IssueLightGreen = Color(0xFFE9F9F1)
+private val IssueAccentGreen: Color
+    @Composable get() = if (isBodhiDarkTheme) Color(0xFF34D399) else Color(0xFF087A59)
+private val IssueLightGreen: Color
+    @Composable get() = IssueGreen.copy(alpha = if (isBodhiDarkTheme) 0.15f else 0.11f)
 private val PageBackground: Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+    @Composable get() = MaterialTheme.colorScheme.background
 private val DarkText: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
 private val SecondaryText: Color
     @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 private val FieldBorder: Color
     @Composable get() = MaterialTheme.colorScheme.outlineVariant
-private val BodhiBlue = Color(0xFF1769D8)
+private val BodhiBlue: Color
+    @Composable get() = MaterialTheme.colorScheme.primary
 
 // ====================================================
 // DATA MODEL
@@ -57,6 +62,8 @@ data class AttendanceIssueRequestData(
     val issueDate: String,
     val issueType: String,
     val affectedEvent: String,
+    val affectedTime: String?,
+    val eventSubtype: String?,
     val description: String,
     val evidenceUri: Uri?
 )
@@ -103,8 +110,22 @@ fun AttendanceIssueScreen(
 
     var issueType by remember { mutableStateOf("") }
     var affectedEvent by remember { mutableStateOf("") }
+    var affectedTime by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var evidenceUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun showTimePicker() {
+        val now = Calendar.getInstance()
+        TimePickerDialog(
+            context,
+            { _, hour, minute ->
+                affectedTime = String.format(Locale.US, "%02d:%02d", hour, minute)
+            },
+            now.get(Calendar.HOUR_OF_DAY),
+            now.get(Calendar.MINUTE),
+            false
+        ).show()
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -148,7 +169,7 @@ fun AttendanceIssueScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(
                     start = 6.dp,
                     end = 16.dp,
@@ -206,7 +227,7 @@ fun AttendanceIssueScreen(
                 ),
                 border = BorderStroke(
                     1.dp,
-                    Color(0xFFC7EBDA)
+                    IssueGreen.copy(alpha = if (isBodhiDarkTheme) 0.36f else 0.28f)
                 )
             ) {
                 Row(
@@ -232,7 +253,7 @@ fun AttendanceIssueScreen(
                     Column {
                         Text(
                             "Attendance Issue",
-                            color = IssueDarkGreen,
+                            color = IssueAccentGreen,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -252,7 +273,7 @@ fun AttendanceIssueScreen(
 
                         Text(
                             "Your request will be reviewed in CRM.",
-                            color = IssueDarkGreen,
+                            color = IssueAccentGreen,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -295,6 +316,25 @@ fun AttendanceIssueScreen(
                 onSelected = { affectedEvent = it }
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IssueLabel("Affected Event Time (optional)", required = false)
+                if (affectedTime.isNotBlank()) {
+                    TextButton(onClick = { affectedTime = "" }) {
+                        Text("Clear", color = IssueAccentGreen, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            IssueClickableField(
+                value = affectedTime.ifBlank { "Select affected time (helps CRM verify logs)" },
+                icon = Icons.Default.Schedule,
+                onClick = { showTimePicker() }
+            )
+
             // ============================================
             // DESCRIPTION
             // ============================================
@@ -324,8 +364,14 @@ fun AttendanceIssueScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = IssueGreen,
                     unfocusedBorderColor = FieldBorder,
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedTextColor = DarkText,
+                    unfocusedTextColor = DarkText,
+                    focusedPlaceholderColor = SecondaryText,
+                    unfocusedPlaceholderColor = SecondaryText,
+                    focusedSupportingTextColor = SecondaryText,
+                    unfocusedSupportingTextColor = SecondaryText
                 ),
                 supportingText = {
                     Text(
@@ -469,7 +515,13 @@ fun AttendanceIssueScreen(
             // SUBMIT
             // ============================================
 
-            submission.submissionMessage?.let { Text(it) }
+            submission.submissionMessage?.let {
+                Text(
+                    it,
+                    color = DarkText,
+                    fontSize = 13.sp
+                )
+            }
             Button(
                 enabled = !submission.submitting,
                 onClick = {
@@ -499,11 +551,20 @@ fun AttendanceIssueScreen(
                         }
 
                         else -> {
+                            val mappedSubtype = when (affectedEvent) {
+                                "Check In" -> "MISSED_CHECK_IN"
+                                "Check Out" -> "MISSED_CHECK_OUT"
+                                "Break Start" -> "MISSED_BREAK_START"
+                                "Break End" -> "MISSED_BREAK_END"
+                                else -> null
+                            }
                             onSubmit(
                                 AttendanceIssueRequestData(
                                     issueDate = selectedDate,
                                     issueType = issueType,
                                     affectedEvent = affectedEvent,
+                                    affectedTime = affectedTime.takeIf { it.isNotBlank() },
+                                    eventSubtype = mappedSubtype,
                                     description = description.trim(),
                                     evidenceUri = evidenceUri
                                 )
@@ -516,7 +577,8 @@ fun AttendanceIssueScreen(
                     .height(56.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = IssueGreen
+                    containerColor = IssueGreen,
+                    contentColor = Color.White
                 )
             ) {
                 Icon(

@@ -89,11 +89,7 @@ data class DashboardUiState(
 
     val netWorkHours: String = "--",
 
-    val teaBreakDuration: String = "--",
-
-    val lunchBreakDuration: String = "--",
-
-    val otherBreakDuration: String = "--",
+    val totalBreakDuration: String = "--",
 
 
     // ------------------------------------------------------------

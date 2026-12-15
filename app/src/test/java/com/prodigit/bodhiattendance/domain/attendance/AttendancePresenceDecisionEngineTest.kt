@@ -813,4 +813,107 @@ class AttendancePresenceDecisionEngineTest {
         )
         assertTrue(result is AttendanceEngineDecision.Blocked)
     }
+
+    @Test
+    fun onBreakReturnAfterServiceRecovery_recordsBreakEndEvenWithoutBreakActivePhase() {
+        val result = AttendancePresenceDecisionEngine.evaluate(
+            attendanceState = AttendanceState.ON_BREAK,
+            currentPhase = AttendanceEnginePhase.NotMonitoring,
+            presence = OfficePresenceSnapshot(
+                geofenceVerified = true,
+                wifiVerified = true,
+                capturedAtElapsedRealtimeMs = 2_500_000L
+            ),
+            policy = policy
+        )
+        assertTrue(result is AttendanceEngineDecision.CreateAttendanceEvent)
+        assertEquals(
+            AttendanceEventType.BREAK_END,
+            (result as AttendanceEngineDecision.CreateAttendanceEvent).eventType
+        )
+        assertEquals(AttendanceEnginePhase.Present, result.nextPhase)
+    }
+
+    @Test
+    fun daytimeClientMeetingExceeding90Minutes_staysOnBreakAndResumesWorkingOnReturn() {
+        // Boot at 08:00 IST -> 18:00 IST is at +10h = 36,000,000 ms
+        val eighteenHundredIst = 36_000_000L
+        // Left for client meeting at 09:45 IST (+1h45m = 6,300,000 ms)
+        val exitAt0945 = 6_300_000L
+        val breakPhase = AttendanceEnginePhase.BreakActive(
+            absenceStartedElapsedRealtimeMs = exitAt0945,
+            breakConfirmedElapsedRealtimeMs = exitAt0945 + 180_000L
+        )
+
+        // Evaluated at 11:25 IST (+100 mins after exit, still daytime < 18:00 IST) -> MUST stay ON_BREAK!
+        val at1125 = exitAt0945 + 100 * 60_000L
+        val daytimeDecision = AttendancePresenceDecisionEngine.evaluate(
+            attendanceState = AttendanceState.ON_BREAK,
+            currentPhase = breakPhase,
+            presence = OfficePresenceSnapshot(
+                geofenceVerified = false,
+                wifiVerified = false,
+                capturedAtElapsedRealtimeMs = at1125,
+                eveningCheckoutStartElapsedRealtimeMs = eighteenHundredIst
+            ),
+            policy = policy
+        )
+        assertTrue(daytimeDecision is AttendanceEngineDecision.NoAttendanceEvent)
+        assertEquals(breakPhase, (daytimeDecision as AttendanceEngineDecision.NoAttendanceEvent).nextPhase)
+
+        // Evaluated at 16:30 IST (employee returns to office after client meeting) -> BREAK_END -> WORKING!
+        val at1630 = 30_600_000L
+        val returnDecision = AttendancePresenceDecisionEngine.evaluate(
+            attendanceState = AttendanceState.ON_BREAK,
+            currentPhase = daytimeDecision.nextPhase,
+            presence = OfficePresenceSnapshot(
+                geofenceVerified = true,
+                wifiVerified = true,
+                capturedAtElapsedRealtimeMs = at1630,
+                eveningCheckoutStartElapsedRealtimeMs = eighteenHundredIst
+            ),
+            policy = policy
+        )
+        assertTrue(returnDecision is AttendanceEngineDecision.CreateAttendanceEvent)
+        returnDecision as AttendanceEngineDecision.CreateAttendanceEvent
+        assertEquals(AttendanceEventType.BREAK_END, returnDecision.eventType)
+        assertEquals(AttendanceState.WORKING, returnDecision.expectedNextAttendanceState)
+
+        // Even if client meeting ran slightly past 18:00 IST (e.g. 18:20 IST), employee still has
+        // the full 90-minute evening window from 18:00 IST to return before auto-checkout.
+        val at1820 = eighteenHundredIst + 20 * 60_000L
+        val earlyEveningDecision = AttendancePresenceDecisionEngine.evaluate(
+            attendanceState = AttendanceState.ON_BREAK,
+            currentPhase = breakPhase,
+            presence = OfficePresenceSnapshot(
+                geofenceVerified = false,
+                wifiVerified = false,
+                capturedAtElapsedRealtimeMs = at1820,
+                eveningCheckoutStartElapsedRealtimeMs = eighteenHundredIst
+            ),
+            policy = policy
+        )
+        assertTrue(earlyEveningDecision is AttendanceEngineDecision.NoAttendanceEvent)
+
+        // Evening exit at 18:30 IST evaluated 90 minutes later at 20:00 IST -> ClassifyCheckout at 18:30 IST!
+        val exitAt1830 = eighteenHundredIst + 30 * 60_000L
+        val eveningBreakPhase = AttendanceEnginePhase.BreakActive(
+            absenceStartedElapsedRealtimeMs = exitAt1830,
+            breakConfirmedElapsedRealtimeMs = exitAt1830 + 180_000L
+        )
+        val at2000 = exitAt1830 + 90 * 60_000L
+        val eveningCheckout = AttendancePresenceDecisionEngine.evaluate(
+            attendanceState = AttendanceState.ON_BREAK,
+            currentPhase = eveningBreakPhase,
+            presence = OfficePresenceSnapshot(
+                geofenceVerified = false,
+                wifiVerified = false,
+                capturedAtElapsedRealtimeMs = at2000,
+                eveningCheckoutStartElapsedRealtimeMs = eighteenHundredIst
+            ),
+            policy = policy
+        )
+        assertTrue(eveningCheckout is AttendanceEngineDecision.ClassifyCheckout)
+        assertEquals(exitAt1830, (eveningCheckout as AttendanceEngineDecision.ClassifyCheckout).effectiveCheckoutElapsedRealtimeMs)
+    }
 }

@@ -31,30 +31,45 @@ private val PolicyBorder: Color
 fun AttendanceConfigurationScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val live = com.prodigit.bodhiattendance.ui.live.liveUiState()
     val configuration = live.configuration
+    if (configuration == null && live.loading) {
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            com.prodigit.bodhiattendance.ui.common.BodhiOrbitLoadingComponent()
+        }
+        return
+    }
+    if (configuration == null) {
+        Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
+            TextButton(onClick = onBack) { Text("Back") }
+            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                com.prodigit.bodhiattendance.ui.live.DataUnavailable("Configuration", live.errors["configuration"] ?: live.errors["all"], false)
+            }
+        }
+        return
+    }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
         item {
             TextButton(onClick = onBack) { Text("Back") }
             Text("Attendance Configuration", fontWeight = FontWeight.Bold, fontSize = 22.sp, color = PolicyInk)
             Text("Active CRM offices; this list does not imply employee assignment", color = PolicyMuted)
         }
-        if (configuration == null) item { com.prodigit.bodhiattendance.ui.live.DataUnavailable("Configuration", live.errors["configuration"] ?: live.errors["all"], live.loading) }
-        else {
-            item { Text("Configuration version: ${configuration.configurationVersion ?: "Not supplied"}") }
-            if (configuration.locations.isEmpty()) item { Text("CRM returned no active offices") }
-            configuration.locations.forEach { location ->
-                item(key = location.id) {
-                    PolicyPanel {
-                        Text(location.locationName, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = PolicyInk)
-                        PolicyRow(Icons.Outlined.LocationOn, "Coordinates", "${location.latitude}, ${location.longitude}")
-                        PolicyRow(Icons.Outlined.GpsFixed, "Geofence radius", "${location.geofenceRadiusMeters} m")
-                        PolicyRow(Icons.Outlined.GpsFixed, "Maximum GPS accuracy", "${location.maxAccuracyMeters} m")
-                        PolicyRow(Icons.Outlined.Router, "Wi-Fi required", requirementText(location.wifiRequired))
-                        PolicyRow(Icons.Outlined.Bluetooth, "BLE required", requirementText(location.bleRequired))
-                        PolicyRow(Icons.Outlined.Schedule, "Absence grace", location.gracePeriodMinutes?.let { "$it min" } ?: "Not supplied")
-                        PolicyRow(Icons.Outlined.Schedule, "Maximum absence", location.maximumAbsenceMinutes?.let { "$it min" } ?: "Not supplied")
-                        location.wifi.forEach { wifi -> PolicyRow(Icons.Outlined.Router, wifi.name, wifi.bssid) }
-                        location.beacons.forEach { beacon -> PolicyRow(Icons.Outlined.Bluetooth, beacon.name, beacon.identifier) }
-                    }
+        item { Text("Configuration version: ${configuration.configurationVersion ?: "Not supplied"}") }
+        if (configuration.locations.isEmpty()) item { Text("CRM returned no active offices") }
+        configuration.locations.forEach { location ->
+            item(key = location.id) {
+                PolicyPanel {
+                    Text(location.locationName, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = PolicyInk)
+                    PolicyRow(Icons.Outlined.LocationOn, "Coordinates", "${location.latitude}, ${location.longitude}")
+                    PolicyRow(Icons.Outlined.GpsFixed, "Geofence radius", "${location.geofenceRadiusMeters} m")
+                    PolicyRow(Icons.Outlined.GpsFixed, "Maximum GPS accuracy", "${location.maxAccuracyMeters} m")
+                    PolicyRow(Icons.Outlined.Router, "Wi-Fi required", requirementText(location.wifiRequired))
+                    PolicyRow(Icons.Outlined.Bluetooth, "BLE required", requirementText(location.bleRequired))
+                    PolicyRow(Icons.Outlined.Schedule, "Absence grace", location.gracePeriodMinutes?.let { "$it min" } ?: "Not supplied")
+                    PolicyRow(Icons.Outlined.Schedule, "Maximum absence", location.maximumAbsenceMinutes?.let { "$it min" } ?: "Not supplied")
+                    location.wifi.forEach { wifi -> PolicyRow(Icons.Outlined.Router, wifi.name, wifi.bssid) }
+                    location.beacons.forEach { beacon -> PolicyRow(Icons.Outlined.Bluetooth, beacon.name, beacon.identifier) }
                 }
             }
         }

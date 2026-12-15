@@ -18,6 +18,7 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -30,6 +31,8 @@ import com.prodigit.bodhiattendance.core.session.AndroidTokenManager
 import com.prodigit.bodhiattendance.data.repository.AttendanceConfigRepositoryImpl
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -48,9 +51,14 @@ class AttendancePresenceService : Service() {
     private val fused by lazy { LocationServices.getFusedLocationProviderClient(this) }
     private val fences by lazy { LocationServices.getGeofencingClient(this) }
     private val connectivity by lazy { getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager }
+    private val sensorReadinessMutex = Mutex()
+    private val workingSensorTamperTracker = WorkingSensorTamperTracker()
+    @Volatile private var currentMonitoringStage: MonitoringStage = MonitoringStage.PASSIVE_STANDBY
+    @Volatile private var lastWifiAtOfficePromptElapsedMs: Long? = null
     private var worker: Job? = null
     private var arrivalUploadJob: Job? = null
     private var heartbeatJob: Job? = null
+    private var departureWakeLock: PowerManager.WakeLock? = null
     private var lastSensorIssue: String? = null
     private var lastReadinessSignature: String? = null
     @Volatile private var lastHeartbeatReceivedElapsedMs: Long? = null
@@ -107,8 +115,15 @@ class AttendancePresenceService : Service() {
     private fun signalWifi(reason: String) {
         if (AttendancePrivacyPolicy.isPaused(this)) return
         val bssid = readBssid()
-        if (reason == "Wi-Fi lost") wifiSignal = null
-        else if (bssid != null && !bssid.equals(wifiSignal?.first, true)) {
+        if (reason == "Wi-Fi lost") {
+            wifiSignal = null
+            // Hold bounded CPU WakeLock immediately on Wi-Fi drop only during active
+            // office monitoring so screen-off Wi-Fi -> mobile data handoff at exit
+            // cannot freeze before BREAK_START, while staying idle in passive standby.
+            if (currentMonitoringStage == MonitoringStage.ACTIVE_MONITORING) {
+                acquireDepartureWakeLock()
+            }
+        } else if (bssid != null && !bssid.equals(wifiSignal?.first, true)) {
             wifiSignal = bssid to SystemClock.elapsedRealtime()
         }
         val observed = wifiSignal
@@ -126,12 +141,17 @@ class AttendancePresenceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Automatic attendance monitoring", NotificationManager.IMPORTANCE_LOW))
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Automatic attendance monitoring", NotificationManager.IMPORTANCE_LOW)
+        )
+        notificationManager.createNotificationChannel(
+            NotificationChannel(ALERTS_CHANNEL_ID, "Attendance reminders & alerts", NotificationManager.IMPORTANCE_DEFAULT)
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (worker?.isActive == true) return START_NOT_STICKY
+        if (worker?.isActive == true) return START_STICKY
         if (!hasFineLocation()) {
             AttendanceMonitorStartGate.onServiceStartRejected(this, "FINE_LOCATION_PERMISSION_MISSING")
             stopSelf(); return START_NOT_STICKY
@@ -145,7 +165,7 @@ class AttendancePresenceService : Service() {
             ?: java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()
         try {
             val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(com.prodigit.bodhiattendance.R.mipmap.ic_launcher)
+                .setSmallIcon(com.prodigit.bodhiattendance.R.drawable.ic_stat_bodhi)
                 .setContentTitle("Bodhi attendance")
                 .setContentText("Monitoring attendance for the work session you started")
                 .setOngoing(true).build()
@@ -175,10 +195,25 @@ class AttendancePresenceService : Service() {
                             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback)
                         registered = true
                     }
-                    AttendanceMonitorStatus.running()
+                    val initialState = com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider
+                        .getInstance(this@AttendancePresenceService).runtimeSession.getSnapshot().attendanceState
+                    val initialStage = AttendanceMonitoringStagePolicy.resolveStage(initialState, HomeLocationCalibration.requested)
+                    currentMonitoringStage = initialStage
+                    if (initialStage == MonitoringStage.PASSIVE_STANDBY) {
+                        AttendanceMonitorStatus.standby()
+                    } else {
+                        AttendanceMonitorStatus.running()
+                    }
                     AttendanceMonitorStartGate.onServiceMonitoringStarted(this@AttendancePresenceService, day.date)
+                    AttendanceBackgroundSync.scheduleWatchdog(this@AttendancePresenceService)
                     startHeartbeatLoop()
-                    showVerificationNotification("Monitoring attendance for the work session you started")
+                    showVerificationNotification(
+                        if (initialStage == MonitoringStage.PASSIVE_STANDBY) {
+                            "Standby — starts automatically at Office Wi-Fi"
+                        } else {
+                            "Monitoring attendance for the work session you started"
+                        }
+                    )
                     arrivals.resetContinuity()
                     signalWifi("startup")
                     verificationLoop()
@@ -195,9 +230,23 @@ class AttendancePresenceService : Service() {
         } catch (e: RuntimeException) {
             Log.e(tag, "Monitoring start blocked", e)
             AttendanceMonitorStartGate.onServiceStartRejected(this, "FOREGROUND_START_EXCEPTION:" + e.javaClass.simpleName)
+            AttendanceWorkdayScheduler.scheduleImmediateRecoveryAlarm(this, 15_000L)
             stopSelf(); return START_NOT_STICKY
         }
-        return START_NOT_STICKY
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val todayStr = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()
+        if (com.prodigit.bodhiattendance.core.session.SessionManager(applicationContext).getUserId() > 0 &&
+            AttendancePrivacyPolicy.canResumeOn(applicationContext, todayStr)
+        ) {
+            Log.i(tag, "App task swiped from Recents during active workday; scheduling monitoring continuity recovery")
+            AttendanceBackgroundSync.schedule(applicationContext)
+            AttendanceBackgroundSync.scheduleWatchdog(applicationContext)
+            AttendanceWorkdayScheduler.scheduleImmediateRecoveryAlarm(applicationContext, 5_000L)
+        }
     }
 
 
@@ -244,8 +293,10 @@ class AttendancePresenceService : Service() {
 
     /** Change-only sensor evidence, retained offline in Room and later uploaded.
      * Captured values are device observations, not proof of employee intent or departure.
+     * Also tracks sustained sensor-disabled incidents while WORKING so the employee is
+     * warned first and escalated for manager/regularization review after 5 minutes.
      */
-    private suspend fun reportSensorReadiness() {
+    private suspend fun reportSensorReadiness() = sensorReadinessMutex.withLock {
         val locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val locationEnabled = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) locationManager.isLocationEnabled
@@ -260,22 +311,41 @@ class AttendancePresenceService : Service() {
         val internetValidated = network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         val now = SystemClock.elapsedRealtime()
         val heartbeatAgeSeconds = lastHeartbeatReceivedElapsedMs?.let { ((now - it) / 1000).coerceAtLeast(0) }
+        val currentAttendanceState = com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider
+            .getInstance(applicationContext).runtimeSession.getSnapshot().attendanceState
+        val state = when {
+            !permissionGranted -> "LOCATION_PERMISSION_MISSING"
+            !locationEnabled -> "LOCATION_DISABLED"
+            !wifiEnabled -> "WIFI_DISABLED"
+            wifiDisconnected -> "WIFI_DISCONNECTED"
+            !internetValidated -> "NETWORK_UNAVAILABLE"
+            else -> "SENSORS_RESTORED"
+        }
+        val wifiMatchedApprovedOffice = AttendanceMonitoringStagePolicy.matchesApprovedOfficeWifi(
+            bssid = bssid,
+            wifiDisconnected = wifiDisconnected,
+            offices = arrivalOffices
+        )
+        // Zero off-site tracking: never record personal home/public Wi-Fi BSSID while NOT_CHECKED_IN.
+        val safeLoggedBssid = when {
+            currentAttendanceState == com.prodigit.bodhiattendance.domain.attendance.AttendanceState.NOT_CHECKED_IN &&
+                !wifiMatchedApprovedOffice -> if (wifiDisconnected) "DISCONNECTED" else "STANDBY_NON_OFFICE"
+            else -> bssid ?: "UNAVAILABLE"
+        }
         // Do not create an event on every heartbeat. Capture transitions, including
         // network recovery and separate sensor failure combinations.
-        val signature = listOf(permissionGranted, locationEnabled, wifiEnabled, wifiDisconnected,
-            bssid ?: "NONE", internetValidated).joinToString("|")
+        val signature = listOf(
+            permissionGranted,
+            locationEnabled,
+            wifiEnabled,
+            wifiDisconnected,
+            safeLoggedBssid,
+            internetValidated
+        ).joinToString("|")
         if (signature != lastReadinessSignature) {
-            val state = when {
-                !permissionGranted -> "LOCATION_PERMISSION_MISSING"
-                !locationEnabled -> "LOCATION_DISABLED"
-                !wifiEnabled -> "WIFI_DISABLED"
-                wifiDisconnected -> "WIFI_DISCONNECTED"
-                !internetValidated -> "NETWORK_UNAVAILABLE"
-                else -> "SENSORS_RESTORED"
-            }
             diagnostics.record("SENSOR_STATE",
                 "state=$state; locationPermission=$permissionGranted; locationEnabled=$locationEnabled; " +
-                "wifiEnabled=$wifiEnabled; wifiConnected=${!wifiDisconnected}; bssid=${bssid ?: "UNAVAILABLE"}; " +
+                "wifiEnabled=$wifiEnabled; wifiConnected=${!wifiDisconnected}; bssid=$safeLoggedBssid; " +
                 "networkValidated=$internetValidated; lastHeartbeatAckAgeSeconds=${heartbeatAgeSeconds ?: "NONE"}; " +
                 "observedElapsedMs=$now; noAttendanceInference=true")
             lastReadinessSignature = signature
@@ -283,6 +353,139 @@ class AttendancePresenceService : Service() {
             AttendanceBackgroundSync.schedule(applicationContext)
             AttendanceVerificationSignals.request("Sensor availability changed")
         }
+
+        // Evaluate sustained Wi-Fi / Location OFF incidents strictly while WORKING.
+        when (val alertAction = workingSensorTamperTracker.evaluate(currentAttendanceState, state, now)) {
+            is WorkingSensorAlertAction.WarnEmployee -> {
+                showWorkingSensorWarning(alertAction.sensorState)
+                diagnostics.record(
+                    "WORKING_SENSOR_WARNING",
+                    "workDate=${workDate ?: "UNKNOWN"}; sensorState=${alertAction.sensorState}; " +
+                        "graceSeconds=${AttendanceMonitoringStagePolicy.SENSOR_TAMPER_GRACE_MS / 1000L}"
+                )
+                AttendanceBackgroundSync.schedule(applicationContext)
+            }
+            is WorkingSensorAlertAction.EscalateToManager -> {
+                val activeWorkDate = workDate ?: java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()
+                diagnostics.record(
+                    "WORKING_SENSOR_ALERT",
+                    "workDate=$activeWorkDate; sensorState=${alertAction.sensorState}; " +
+                        "disabledDurationSeconds=${alertAction.disabledDurationSeconds}; requiresRegularization=true"
+                )
+                showWorkingSensorEscalatedNotice(alertAction.sensorState, activeWorkDate)
+                try {
+                    diagnostics.upload()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    Log.w(tag, "Working sensor alert upload deferred for retry")
+                }
+                AttendanceBackgroundSync.schedule(applicationContext)
+            }
+            is WorkingSensorAlertAction.Restored -> {
+                cancelAlertNotification(NOTIFICATION_ID_SENSOR_ALERT)
+                if (alertAction.wasEscalated) {
+                    diagnostics.record(
+                        "WORKING_SENSOR_RESTORED",
+                        "workDate=${workDate ?: "UNKNOWN"}; previousSensorState=${alertAction.previousSensorState}"
+                    )
+                    AttendanceBackgroundSync.schedule(applicationContext)
+                }
+            }
+            WorkingSensorAlertAction.None -> Unit
+        }
+    }
+
+    private fun standbyPrefs() = getSharedPreferences(STANDBY_PREFS, Context.MODE_PRIVATE)
+
+    private fun postAlertNotification(
+        notificationId: Int,
+        title: String,
+        message: String,
+        intentType: String? = null,
+        extraWorkDate: String? = null
+    ) {
+        try {
+            val launchIntent = Intent(this, com.prodigit.bodhiattendance.MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (!intentType.isNullOrBlank()) putExtra("type", intentType)
+                if (!extraWorkDate.isNullOrBlank()) putExtra("attendance_date", extraWorkDate)
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val contentIntent = PendingIntent.getActivity(this, notificationId, launchIntent, pendingFlags)
+            val notification = NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)
+                .setSmallIcon(com.prodigit.bodhiattendance.R.drawable.ic_stat_bodhi)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setAutoCancel(true)
+                .setContentIntent(contentIntent)
+                .build()
+            requireNotNull(getSystemService(NotificationManager::class.java))
+                .notify(notificationId, notification)
+        } catch (_: SecurityException) {
+            Log.w(tag, "Notification permission unavailable for alert $notificationId")
+        } catch (e: Exception) {
+            Log.w(tag, "Unable to post alert notification $notificationId: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun cancelAlertNotification(notificationId: Int) {
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(notificationId)
+        } catch (_: Exception) {
+            // Ignore cancellation issues during shutdown.
+        }
+    }
+
+    private fun clearStandbyPrompts() {
+        cancelAlertNotification(NOTIFICATION_ID_WIFI_PROMPT)
+        cancelAlertNotification(NOTIFICATION_ID_EMERGENCY_NUDGE)
+    }
+
+    private fun showWifiAtOfficePrompt() {
+        postAlertNotification(
+            notificationId = NOTIFICATION_ID_WIFI_PROMPT,
+            title = "Connect to Office Wi-Fi",
+            message = "You appear to be at the office. Turn on and connect to Office Wi-Fi to start automatic attendance."
+        )
+    }
+
+    private fun showEmergencyAbsenceNudge(dateStr: String) {
+        postAlertNotification(
+            notificationId = NOTIFICATION_ID_EMERGENCY_NUDGE,
+            title = "Not at office today?",
+            message = "You haven't checked in yet. If you have an emergency or are working remotely, tap to apply for Leave, WFH, or On-Duty.",
+            intentType = "EMERGENCY_REQUEST_REMINDER",
+            extraWorkDate = dateStr
+        )
+    }
+
+    private fun sensorStateLabel(sensorState: String): String = when (sensorState) {
+        "WIFI_DISABLED" -> "Wi-Fi is turned off"
+        "LOCATION_DISABLED" -> "Location is turned off"
+        "LOCATION_PERMISSION_MISSING" -> "Location permission is missing"
+        else -> "Attendance sensor is disabled"
+    }
+
+    private fun showWorkingSensorWarning(sensorState: String) {
+        val label = sensorStateLabel(sensorState)
+        postAlertNotification(
+            notificationId = NOTIFICATION_ID_SENSOR_ALERT,
+            title = "Attendance sensor paused",
+            message = "$label during your active work session. Please re-enable within 5 minutes so your attendance is not flagged for regularization."
+        )
+    }
+
+    private fun showWorkingSensorEscalatedNotice(sensorState: String, dateStr: String) {
+        val label = sensorStateLabel(sensorState)
+        postAlertNotification(
+            notificationId = NOTIFICATION_ID_SENSOR_ALERT,
+            title = "Attendance issue logged",
+            message = "$label for over 5 minutes while working. This has been logged for manager review — tap to submit an attendance regularization request if needed.",
+            intentType = "SENSOR_ISSUE_REGULARIZATION",
+            extraWorkDate = dateStr
+        )
     }
 
 
@@ -301,7 +504,7 @@ class AttendancePresenceService : Service() {
     private fun showVerificationNotification(message: String) {
         requireNotNull(getSystemService(NotificationManager::class.java)).notify(NOTIFICATION_ID,
             NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(com.prodigit.bodhiattendance.R.mipmap.ic_launcher)
+                .setSmallIcon(com.prodigit.bodhiattendance.R.drawable.ic_stat_bodhi)
                 .setContentTitle("Bodhi attendance")
                 .setContentText(message).setOngoing(true).setOnlyAlertOnce(true).build())
     }
@@ -374,9 +577,47 @@ class AttendancePresenceService : Service() {
         return null
     }
 
+    private fun updateDepartureWakeLock(active: Boolean) {
+        if (active) {
+            acquireDepartureWakeLock()
+        } else {
+            releaseDepartureWakeLock()
+        }
+    }
+
+    private fun acquireDepartureWakeLock() {
+        try {
+            val lock = departureWakeLock ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, DEPARTURE_WAKELOCK_TAG)
+                ?.apply { setReferenceCounted(false) }
+                ?.also { departureWakeLock = it }
+                ?: return
+            if (!lock.isHeld) {
+                lock.acquire(DEPARTURE_WAKELOCK_TIMEOUT_MS)
+                Log.i(tag, "Acquired bounded departure grace WakeLock (timeout=${DEPARTURE_WAKELOCK_TIMEOUT_MS}ms)")
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Bounded departure WakeLock unavailable: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun releaseDepartureWakeLock() {
+        try {
+            departureWakeLock?.let { lock ->
+                if (lock.isHeld) {
+                    lock.release()
+                    Log.i(tag, "Released departure grace WakeLock")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Departure WakeLock release ignored: ${e.javaClass.simpleName}")
+        }
+    }
+
     private suspend fun verificationLoop() {
         var waitMs = RECOVERY_MS
         var gpsRetries = 0
+        try {
         while (currentCoroutineContext().isActive) {
             if (com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider.getInstance(this@AttendancePresenceService)
                     .runtimeSession.getSnapshot().mode !in setOf(
@@ -424,32 +665,112 @@ class AttendancePresenceService : Service() {
                     AttendancePrivacyPolicy.pauseAfterCheckout(this, day.date)
                     stopSelf(); return
                 }
-                AttendanceMonitorStatus.running()
                 val currentAttendanceState = com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider.getInstance(this)
                     .runtimeSession.getSnapshot().attendanceState
+                val calibrating = HomeLocationCalibration.requested
+                val stage = AttendanceMonitoringStagePolicy.resolveStage(currentAttendanceState, calibrating)
+                currentMonitoringStage = stage
+                if (stage == MonitoringStage.PASSIVE_STANDBY) {
+                    AttendanceMonitorStatus.standby()
+                } else {
+                    AttendanceMonitorStatus.running()
+                    clearStandbyPrompts()
+                }
                 val notificationText = when {
                     OfflineWorkSessionStore.isOffline() -> "Offline attendance — saved on phone, pending CRM validation"
+                    stage == MonitoringStage.PASSIVE_STANDBY -> "Standby — starts automatically at Office Wi-Fi"
                     currentAttendanceState == com.prodigit.bodhiattendance.domain.attendance.AttendanceState.ON_BREAK -> "Tea / Short break active — backdated to exit time"
                     else -> "Monitoring attendance for the work session you started"
                 }
                 showVerificationNotification(notificationText)
-                Log.i(tag, "Verification burst: " + reason)
-                diagnostics.record("VERIFICATION", "Verification burst: " + reason)
+                reportSensorReadiness()
+                Log.i(tag, "Verification burst ($stage): " + reason)
+                diagnostics.record("VERIFICATION", "Verification burst ($stage): " + reason)
                 TrustedTimeMonitor(applicationContext).report()
-                // Refresh office evidence policy; no background geofences are registered.
+                // Refresh office evidence policy and keep OS office geofences registered for arrival/exit.
                 val freshConfiguration = if (OfflineWorkSessionStore.isOffline()) false else try {
                     withTimeoutOrNull(10_000L) { refreshOfficeConfiguration() } == true
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { Log.w(tag, "Office configuration refresh deferred", e); false }
                 if (freshConfiguration) offlineSession.authorize(day, arrivalOffices)
                 if (AttendancePrivacyPolicy.isPaused(this@AttendancePresenceService)) { stopSelf(); return }
+
+                val nowElapsedMs = SystemClock.elapsedRealtime()
+                val currentBssid = readBssid()
+                val wifiDisconnectedNow = isWifiDisconnected()
+                val wifiMatchedApprovedOffice = AttendanceMonitoringStagePolicy.matchesApprovedOfficeWifi(
+                    bssid = currentBssid,
+                    wifiDisconnected = wifiDisconnectedNow,
+                    offices = arrivalOffices
+                )
+                val recentGeofenceEnter = AttendanceMonitoringStagePolicy.isRecentGeofenceEnter(
+                    lastGeofenceEnterElapsedMs = AttendanceVerificationSignals.lastGeofenceEnterMs(),
+                    nowElapsedMs = nowElapsedMs
+                )
+                val anyOfficeRequiresWifi = arrivalOffices.any { it.wifiRequired == true }
+                val anyOfficeWithoutWifiRequirement = arrivalOffices.any { it.wifiRequired == false }
+
+                if (stage == MonitoringStage.PASSIVE_STANDBY) {
+                    val nowIst = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"))
+                    val promptedDate = standbyPrefs().getString(KEY_EMERGENCY_NUDGE_DATE, null)
+                    if (AttendanceMonitoringStagePolicy.shouldPromptEmergencyAbsenceNudge(
+                            workDate = day.date,
+                            nowIst = nowIst,
+                            shiftStartTimeStr = day.shiftStartTime,
+                            attendanceState = currentAttendanceState,
+                            alreadyPromptedWorkDate = promptedDate
+                        )
+                    ) {
+                        standbyPrefs().edit().putString(KEY_EMERGENCY_NUDGE_DATE, day.date).apply()
+                        showEmergencyAbsenceNudge(day.date)
+                        diagnostics.record(
+                            "STANDBY_NUDGE",
+                            "workDate=${day.date}; prompted employee for Leave/WFH/On-Duty after shift start grace"
+                        )
+                    }
+                    if (AttendanceMonitoringStagePolicy.shouldPromptWifiAtOffice(
+                            attendanceState = currentAttendanceState,
+                            recentGeofenceEnter = recentGeofenceEnter,
+                            wifiMatchedApprovedOffice = wifiMatchedApprovedOffice,
+                            anyOfficeRequiresWifi = anyOfficeRequiresWifi,
+                            lastPromptElapsedMs = lastWifiAtOfficePromptElapsedMs,
+                            nowElapsedMs = nowElapsedMs
+                        )
+                    ) {
+                        lastWifiAtOfficePromptElapsedMs = nowElapsedMs
+                        showWifiAtOfficePrompt()
+                        diagnostics.record(
+                            "STANDBY_WIFI_PROMPT",
+                            "workDate=${day.date}; geofence enter detected without Office Wi-Fi"
+                        )
+                    }
+                    val allowGps = AttendanceMonitoringStagePolicy.shouldRunGpsVerification(
+                        stage = stage,
+                        wifiMatchedApprovedOffice = wifiMatchedApprovedOffice,
+                        recentGeofenceEnter = recentGeofenceEnter,
+                        anyOfficeWithoutWifiRequirement = anyOfficeWithoutWifiRequirement,
+                        appInForeground = AttendanceMonitorStartGate.isVisible()
+                    )
+                    if (!allowGps) {
+                        updateDepartureWakeLock(false)
+                        if (!OfflineWorkSessionStore.isOffline()) {
+                            try { diagnostics.upload() }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { Log.w(tag, "Standby diagnostics retained for retry") }
+                        }
+                        waitMs = AttendanceMonitoringStagePolicy.STANDBY_POLICY_CHECK_MS
+                        delay(MIN_RETRY_MS)
+                        continue
+                    }
+                }
+
                 // Persist approved Wi-Fi arrival before waiting for any GPS fix.
                 try {
-                    if (!HomeLocationCalibration.requested) {
-                        val bssid = readBssid()
+                    if (!calibrating) {
+                        val bssid = currentBssid
                         val signal = wifiSignal?.takeIf { it.first.equals(bssid, true) &&
                             SystemClock.elapsedRealtime() - it.second in 0..60_000L }
-                        arrivals.record(bssid.takeUnless { isWifiDisconnected() }, signal?.second ?: SystemClock.elapsedRealtime(), arrivalOffices)
+                        arrivals.record(bssid.takeUnless { wifiDisconnectedNow }, signal?.second ?: SystemClock.elapsedRealtime(), arrivalOffices)
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { Log.w("ARRIVAL_EVIDENCE", "Arrival evidence retained for retry", e) }
@@ -473,7 +794,6 @@ class AttendancePresenceService : Service() {
                     val remaining = if (OfflineWorkSessionStore.isOffline()) offlineSession.sensorBudgetMs() else REFINE_WINDOW_MS
                     if (remaining > 0L) withTimeoutOrNull(remaining) { improvePoorFix(location) } ?: location else location
                 } else location
-                val calibrating = HomeLocationCalibration.requested
                 if (calibrating) HomeLocationCalibration.record(refinedLocation, readBssid())
                 if (refinedLocation != null) {
                     val bssid = readBssid()
@@ -488,12 +808,28 @@ class AttendancePresenceService : Service() {
                     val disconnected = isWifiDisconnected()
                     val reviewOffice = arrivalOffices.filter { office -> !disconnected && bssid != null &&
                         office.wifiAccessPoints.any { it.bssid.equals(bssid, true) } }.singleOrNull()
-                    AttendanceReviewEvidence(applicationContext).record(null, bssid, disconnected, reviewOffice,
-                        "UNAVAILABLE", com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider
-                            .getInstance(applicationContext).runtimeSession.getSnapshot().attendanceState?.name ?: "UNKNOWN")
+                    val snapshotState = com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider
+                        .getInstance(applicationContext).runtimeSession.getSnapshot().attendanceState
+                    if (AttendanceMonitoringStagePolicy.shouldRecordOffsiteEvidence(snapshotState, reviewOffice != null)) {
+                        AttendanceReviewEvidence(applicationContext).record(
+                            null, bssid, disconnected, reviewOffice,
+                            "UNAVAILABLE", snapshotState?.name ?: "UNKNOWN"
+                        )
+                    }
                 }
-                if (!calibrating && com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider.getInstance(this@AttendancePresenceService)
-                        .runtimeSession.getSnapshot().attendanceState == com.prodigit.bodhiattendance.domain.attendance.AttendanceState.CHECKED_OUT) {
+                if (recentGeofenceEnter) {
+                    AttendanceVerificationSignals.clearGeofenceEnter()
+                }
+                val postVerifySnapshot = com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider
+                    .getInstance(this@AttendancePresenceService).runtimeSession.getSnapshot()
+                if (postVerifySnapshot.attendanceState == com.prodigit.bodhiattendance.domain.attendance.AttendanceState.WORKING) {
+                    clearStandbyPrompts()
+                    AttendanceMonitorStatus.running()
+                }
+                if (!calibrating && postVerifySnapshot.attendanceState == com.prodigit.bodhiattendance.domain.attendance.AttendanceState.CHECKED_OUT) {
+                    workingSensorTamperTracker.reset()
+                    cancelAlertNotification(NOTIFICATION_ID_SENSOR_ALERT)
+                    clearStandbyPrompts()
                     diagnostics.record("PRIVACY_PAUSED", "Checked out; tracking stopped; next workday requires manual app opening")
                     AttendancePrivacyPolicy.pauseAfterCheckout(this@AttendancePresenceService)
                     stopSelf()
@@ -506,12 +842,19 @@ class AttendancePresenceService : Service() {
                     uploadEvidenceSafely()
                     scheduleArrivalUpload()
                 }
-                val currentPhase = com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider
-                    .getInstance(this).runtimeSession.getSnapshot().phase
+                val currentSnapshot = postVerifySnapshot
+                val currentPhase = currentSnapshot.phase
                 val isAbsenceGrace = currentPhase is com.prodigit.bodhiattendance.domain.attendance.AttendanceEnginePhase.AbsenceGrace
+                val isWorking = currentSnapshot.attendanceState == com.prodigit.bodhiattendance.domain.attendance.AttendanceState.WORKING
+                updateDepartureWakeLock(isAbsenceGrace || (isWorking && evaluator.needsContinuityChecks))
                 val gpsNeedsRetry = refinedLocation == null || evaluator.needsBetterGps
                 val due = if (refinedLocation != null) evaluator.nextVerificationElapsedMs else null
-                waitMs = if (isAbsenceGrace || evaluator.needsContinuityChecks || arrivals.hasPending()) {
+                val postStage = AttendanceMonitoringStagePolicy.resolveStage(currentSnapshot.attendanceState, calibrating)
+                currentMonitoringStage = postStage
+                waitMs = if (postStage == MonitoringStage.PASSIVE_STANDBY && !wifiMatchedApprovedOffice) {
+                    gpsRetries = 0
+                    AttendanceMonitoringStagePolicy.STANDBY_POLICY_CHECK_MS
+                } else if (isAbsenceGrace || evaluator.needsContinuityChecks || arrivals.hasPending()) {
                     gpsRetries = 0
                     // Reconfirm departure promptly; do not let the normal recovery delay invalidate the pair.
                     15_000L
@@ -542,6 +885,9 @@ class AttendancePresenceService : Service() {
             }
             // Coalesce callbacks generated during a fix and bound rapid Wi-Fi flapping.
             delay(MIN_RETRY_MS)
+        }
+        } finally {
+            releaseDepartureWakeLock()
         }
     }
 
@@ -659,13 +1005,55 @@ class AttendancePresenceService : Service() {
             com.prodigit.bodhiattendance.data.local.repository.AttendanceConfigCacheRepository(
                 com.prodigit.bodhiattendance.data.local.database.AttendanceDatabase.getInstance(applicationContext).attendanceConfigDao()
             ).replaceConfiguration(arrivalOffices)
+            registerActiveOfficeGeofences(arrivalOffices)
             return true
         } else if (arrivalOffices.isEmpty()) {
             arrivalOffices = com.prodigit.bodhiattendance.data.local.repository.AttendanceConfigCacheRepository(
                 com.prodigit.bodhiattendance.data.local.database.AttendanceDatabase.getInstance(applicationContext).attendanceConfigDao()
             ).getCachedConfiguration()
+            registerActiveOfficeGeofences(arrivalOffices)
         }
         return false
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun registerActiveOfficeGeofences(
+        offices: List<com.prodigit.bodhiattendance.domain.model.AttendanceLocationConfig>
+    ) {
+        if (offices.isEmpty() || AttendancePrivacyPolicy.isPaused(this) || !hasFineLocation()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            val geofenceList = offices
+                .filter { it.geofenceRadiusMeters.isFinite() && it.geofenceRadiusMeters >= 20.0 }
+                .map { office ->
+                    Geofence.Builder()
+                        .setRequestId("bodhi_office_${office.id}")
+                        .setCircularRegion(
+                            office.latitude,
+                            office.longitude,
+                            office.geofenceRadiusMeters.toFloat().coerceAtLeast(30f)
+                        )
+                        .setExpirationDuration(16 * 60 * 60 * 1000L)
+                        .setTransitionTypes(
+                            Geofence.GEOFENCE_TRANSITION_EXIT or Geofence.GEOFENCE_TRANSITION_ENTER
+                        )
+                        .build()
+                }
+            if (geofenceList.isEmpty()) return
+            val request = GeofencingRequest.Builder()
+                .setInitialTrigger(0)
+                .addGeofences(geofenceList)
+                .build()
+            fences.addGeofences(request, fenceIntent)
+                .addOnFailureListener { e -> Log.w(tag, "Office geofence registration deferred: ${e.javaClass.simpleName}") }
+        } catch (e: Exception) {
+            Log.w(tag, "Office geofence setup skipped: ${e.javaClass.simpleName}")
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -683,18 +1071,31 @@ class AttendancePresenceService : Service() {
         Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun onDestroy() {
+        workingSensorTamperTracker.reset()
+        cancelAlertNotification(NOTIFICATION_ID_SENSOR_ALERT)
+        releaseDepartureWakeLock()
         if (registered) connectivity.unregisterNetworkCallback(callback)
         if (recoveryNetworkRegistered) connectivity.unregisterNetworkCallback(recoveryCallback)
         workdayEndJob?.cancel()
         heartbeatJob?.cancel()
         scope.cancel()
-        fences.removeGeofences(fenceIntent)
-            .addOnFailureListener { Log.w(tag, "Geofence cleanup failed", it) }
-            .addOnCompleteListener {
-                AttendanceDayGate.cancelLegacyAutomation(applicationContext).addOnCompleteListener {
-                    AttendancePrivacyPolicy.terminateAfterCheckoutCleanup(applicationContext)
+        val pausedForDay = AttendancePrivacyPolicy.isPaused(applicationContext)
+        if (pausedForDay) {
+            clearStandbyPrompts()
+            fences.removeGeofences(fenceIntent)
+                .addOnFailureListener { Log.w(tag, "Geofence cleanup failed", it) }
+                .addOnCompleteListener {
+                    AttendanceDayGate.cancelLegacyAutomation(applicationContext).addOnCompleteListener {
+                        AttendancePrivacyPolicy.terminateAfterCheckoutCleanup(applicationContext)
+                    }
                 }
-            }
+        } else {
+            // Unexpected OS/OEM termination during active workday: keep office exit geofence
+            // armed and schedule immediate background recovery so evening departure is not missed.
+            AttendanceBackgroundSync.schedule(applicationContext)
+            AttendanceBackgroundSync.scheduleWatchdog(applicationContext)
+            AttendanceWorkdayScheduler.scheduleImmediateRecoveryAlarm(applicationContext, 10_000L)
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         AttendanceMonitorStatus.stopped()
         AttendanceMonitorStartGate.onServiceStopped()
@@ -707,7 +1108,15 @@ class AttendancePresenceService : Service() {
         const val ACTION_GEOFENCE_START = "com.prodigit.bodhiattendance.GEOFENCE_WORK_SESSION"
         const val ACTION_BOOT_RECOVERY = "com.prodigit.bodhiattendance.BOOT_RECOVERY"
         private const val CHANNEL_ID = "attendance_presence"
+        private const val ALERTS_CHANNEL_ID = "attendance_alerts"
         private const val NOTIFICATION_ID = 2401
+        private const val NOTIFICATION_ID_WIFI_PROMPT = 2403
+        private const val NOTIFICATION_ID_EMERGENCY_NUDGE = 2404
+        private const val NOTIFICATION_ID_SENSOR_ALERT = 2405
+        private const val STANDBY_PREFS = "attendance_standby_prompts"
+        private const val KEY_EMERGENCY_NUDGE_DATE = "emergency_nudge_date"
+        private const val DEPARTURE_WAKELOCK_TAG = "BodhiAttendance:DepartureGrace"
+        private const val DEPARTURE_WAKELOCK_TIMEOUT_MS = 4 * 60_000L
         private const val HEARTBEAT_INTERVAL_MS = 2 * 60_000L
         private const val RECOVERY_MS = 5 * 60_000L
         private const val MIN_RETRY_MS = 15_000L

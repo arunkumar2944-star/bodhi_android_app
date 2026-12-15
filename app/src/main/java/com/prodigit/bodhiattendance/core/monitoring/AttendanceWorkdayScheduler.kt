@@ -21,6 +21,8 @@ object AttendanceWorkdayScheduler {
     private const val KEY_STOPPED_REASON = "stopped_reason"
     private const val KEY_POLICY_VERSION = "policy_version"
     private const val KEY_LAST_FGS_ERROR = "last_fgs_error"
+    const val ACTION_SHIFT_START = "com.prodigit.bodhiattendance.ACTION_SHIFT_START"
+    const val ACTION_SESSION_RECOVERY = "com.prodigit.bodhiattendance.ACTION_SESSION_RECOVERY"
 
     private val IST_ZONE = ZoneId.of("Asia/Kolkata")
 
@@ -87,7 +89,7 @@ object AttendanceWorkdayScheduler {
         try {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
             val intent = Intent(context, AttendanceBootReceiver::class.java).apply {
-                action = "com.prodigit.bodhiattendance.ACTION_SHIFT_START"
+                action = ACTION_SHIFT_START
             }
             val pendingIntent = android.app.PendingIntent.getBroadcast(
                 context,
@@ -99,6 +101,26 @@ object AttendanceWorkdayScheduler {
             Log.i("ATTENDANCE_SCHEDULER", "Shift start alarm set for epoch ms: $triggerMs")
         } catch (e: Exception) {
             Log.w("ATTENDANCE_SCHEDULER", "Failed to set shift start alarm: ${e.javaClass.simpleName}")
+        }
+    }
+
+    fun scheduleImmediateRecoveryAlarm(context: Context, delayMs: Long = 5_000L) {
+        try {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
+            val intent = Intent(context, AttendanceBootReceiver::class.java).apply {
+                action = ACTION_SESSION_RECOVERY
+            }
+            val pendingIntent = android.app.PendingIntent.getBroadcast(
+                context,
+                25307,
+                intent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val triggerAt = System.currentTimeMillis() + delayMs.coerceAtLeast(3_000L)
+            alarmManager.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
+            Log.i("ATTENDANCE_SCHEDULER", "Session continuity recovery alarm scheduled in ${delayMs}ms")
+        } catch (e: Exception) {
+            Log.w("ATTENDANCE_SCHEDULER", "Failed to set session recovery alarm: ${e.javaClass.simpleName}")
         }
     }
 

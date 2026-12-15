@@ -354,7 +354,7 @@ private fun MainApplication(onSignedOut: () -> Unit) {
         val status = com.prodigit.bodhiattendance.ui.requests.BodhiRequestStatus.entries.firstOrNull { it.name == item.status } ?: return@mapNotNull null
         val displayDate = if (!item.endDate.isNullOrBlank() && item.endDate != item.requestDate) "${item.requestDate} → ${item.endDate}" else item.requestDate
         com.prodigit.bodhiattendance.ui.requests.BodhiRequest(item.id,type,status,displayDate,item.description,
-            item.durationMinutes,item.reviewedBy,item.reviewedAt,item.reviewRemarks)
+            item.durationMinutes,item.reviewedBy,item.reviewedAt,item.reviewRemarks,item.subtype,item.requestedTime)
     }
 
 
@@ -364,15 +364,39 @@ private fun MainApplication(onSignedOut: () -> Unit) {
     val activity = androidx.activity.compose.LocalActivity.current
     var prefilledDate by remember { mutableStateOf<String?>(null) }
     var prefilledTime by remember { mutableStateOf<String?>(null) }
+    val pendingNotificationIntent by com.prodigit.bodhiattendance.NotificationIntentBus
+        .pendingIntent.collectAsState()
 
-    LaunchedEffect(activity?.intent) {
-        val intent = activity?.intent
-        if (intent != null && intent.getStringExtra("type") == "MISSING_CHECKIN_REGULARIZATION") {
-            prefilledDate = intent.getStringExtra("attendance_date")
-            prefilledTime = intent.getStringExtra("arrival_time")
-            intent.removeExtra("type")
-            mainNavController.navigate(ROUTE_ATTENDANCE_REGULARIZATION) {
-                launchSingleTop = true
+    LaunchedEffect(pendingNotificationIntent, activity?.intent) {
+        val intent = pendingNotificationIntent ?: activity?.intent ?: return@LaunchedEffect
+        when (intent.getStringExtra("type")) {
+            "MISSING_CHECKIN_REGULARIZATION" -> {
+                prefilledDate = intent.getStringExtra("attendance_date")
+                prefilledTime = intent.getStringExtra("arrival_time")
+                intent.removeExtra("type")
+                activity?.intent?.removeExtra("type")
+                com.prodigit.bodhiattendance.NotificationIntentBus.consume()
+                mainNavController.navigate(ROUTE_ATTENDANCE_REGULARIZATION) {
+                    launchSingleTop = true
+                }
+            }
+            "SENSOR_ISSUE_REGULARIZATION" -> {
+                prefilledDate = intent.getStringExtra("attendance_date")
+                prefilledTime = null
+                intent.removeExtra("type")
+                activity?.intent?.removeExtra("type")
+                com.prodigit.bodhiattendance.NotificationIntentBus.consume()
+                mainNavController.navigate(ROUTE_ATTENDANCE_REGULARIZATION) {
+                    launchSingleTop = true
+                }
+            }
+            "EMERGENCY_REQUEST_REMINDER" -> {
+                intent.removeExtra("type")
+                activity?.intent?.removeExtra("type")
+                com.prodigit.bodhiattendance.NotificationIntentBus.consume()
+                mainNavController.navigate("apply_leave_od_wfh") {
+                    launchSingleTop = true
+                }
             }
         }
     }
@@ -489,14 +513,20 @@ private fun MainApplication(onSignedOut: () -> Unit) {
 
     var uiRefreshing by remember { mutableStateOf(false) }
     val uiRefreshScope = androidx.compose.runtime.rememberCoroutineScope()
+    val pageLoadingActive = uiRefreshing || live.loading
     MainAppLayout(
         hasUpcomingOnDuty = hasUpcomingOnDuty,
-        isRefreshing = uiRefreshing,
+        isRefreshing = pageLoadingActive,
+        isPageLoading = pageLoadingActive,
         onRefresh = {
-            if (!uiRefreshing) {
+            if (!uiRefreshing && !live.loading) {
                 uiRefreshScope.launch {
                     uiRefreshing = true
-                    try { liveModel.refresh() } finally { uiRefreshing = false }
+                    try {
+                        liveModel.manualRefresh()
+                    } finally {
+                        uiRefreshing = false
+                    }
                 }
             }
         },
@@ -988,7 +1018,16 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                         mainNavController.navigate("request_details/${request.id}") {
                             launchSingleTop = true
                         }
-                    }
+                    },
+
+                    onCancelRequest = { request ->
+                        liveModel.cancelRequest(
+                            id = request.id,
+                            result = ::message
+                        )
+                    },
+
+                    cancelling = live.submitting
                 )
             }
 
@@ -1022,6 +1061,8 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                             if (parsed == null) message("Select a valid date") else liveModel.submit("ATTENDANCE_ISSUE",
                                 java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(parsed),
                                 "${request.issueType} / ${request.affectedEvent}: ${request.description}",
+                                subtype = request.eventSubtype,
+                                requestedTime = request.affectedTime,
                                 onSuccess = { mainNavController.popBackStack() }, result = ::message)
                         }
                     }
@@ -1082,7 +1123,14 @@ private fun MainApplication(onSignedOut: () -> Unit) {
                         mainNavController.navigate(
                             "request_details/$requestId"
                         )
-                    }
+                    },
+                    onCancelRequest = { requestId ->
+                        liveModel.cancelRequest(
+                            id = requestId,
+                            result = ::message
+                        )
+                    },
+                    cancelling = live.submitting
                 )
             }
 

@@ -17,13 +17,18 @@ import kotlinx.coroutines.launch
 class AttendanceBootReceiver : BroadcastReceiver() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    companion object {
+        fun isRecoveryAction(action: String?): Boolean =
+            action == Intent.ACTION_BOOT_COMPLETED ||
+                action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+                action == "android.intent.action.QUICKBOOT_POWERON" ||
+                action == AttendanceWorkdayScheduler.ACTION_SHIFT_START ||
+                action == AttendanceWorkdayScheduler.ACTION_SESSION_RECOVERY
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
-            action != "android.intent.action.QUICKBOOT_POWERON" &&
-            action != "com.prodigit.bodhiattendance.ACTION_SHIFT_START"
-        ) {
+        if (!isRecoveryAction(action)) {
             return
         }
 

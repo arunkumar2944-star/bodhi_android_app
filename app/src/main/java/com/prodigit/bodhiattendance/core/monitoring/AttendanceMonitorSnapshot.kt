@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class AttendanceMonitorSnapshot(
     val running: Boolean = false,
     val verificationPending: Boolean = false,
+    val standby: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val accuracyMeters: Float? = null,
@@ -17,14 +18,30 @@ object AttendanceMonitorStatus {
     private val mutable = MutableStateFlow(AttendanceMonitorSnapshot())
     val state = mutable.asStateFlow()
 
-    fun running() { mutable.value = mutable.value.copy(running = true, verificationPending = false) }
-    fun waitingForEligibility() { mutable.value = AttendanceMonitorSnapshot(running = true, verificationPending = true) }
-    fun stopped() { mutable.value = AttendanceMonitorSnapshot() }
+    fun running() {
+        mutable.value = mutable.value.copy(running = true, verificationPending = false, standby = false)
+    }
+
+    fun standby() {
+        mutable.value = AttendanceMonitorSnapshot(running = true, verificationPending = false, standby = true)
+    }
+
+    fun waitingForEligibility() {
+        mutable.value = AttendanceMonitorSnapshot(running = true, verificationPending = true, standby = false)
+    }
+
+    fun stopped() {
+        mutable.value = AttendanceMonitorSnapshot()
+    }
 
     fun observation(latitude: Double, longitude: Double, accuracyMeters: Float, bssid: String?) {
         mutable.value = AttendanceMonitorSnapshot(
-            running = true, latitude = latitude, longitude = longitude,
-            accuracyMeters = accuracyMeters, wifiBssid = bssid
+            running = true,
+            standby = false,
+            latitude = latitude,
+            longitude = longitude,
+            accuracyMeters = accuracyMeters,
+            wifiBssid = bssid
         )
     }
 }

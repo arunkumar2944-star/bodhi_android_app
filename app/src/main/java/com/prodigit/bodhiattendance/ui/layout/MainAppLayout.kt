@@ -23,14 +23,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.remember
 import com.prodigit.bodhiattendance.ui.common.AppBackground
 import com.prodigit.bodhiattendance.ui.common.AppBottomNavigation
 import com.prodigit.bodhiattendance.ui.common.AppMasterHeader
+import com.prodigit.bodhiattendance.ui.common.BodhiOrbitLoadingComponent
 import com.prodigit.bodhiattendance.ui.common.BottomNavigationDestination
 
 // ============================================================
@@ -64,6 +68,7 @@ fun MainAppLayout(
 
     onRefresh: () -> Unit = {},
     isRefreshing: Boolean = false,
+    isPageLoading: Boolean = false,
     content: @Composable () -> Unit
 
 ) {
@@ -125,6 +130,23 @@ fun MainAppLayout(
                 ) {
 
                     content()
+
+                    if (isRefreshing || isPageLoading) {
+                        AppBackground {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {}
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                BodhiOrbitLoadingComponent()
+                            }
+                        }
+                    }
                 }
 
 

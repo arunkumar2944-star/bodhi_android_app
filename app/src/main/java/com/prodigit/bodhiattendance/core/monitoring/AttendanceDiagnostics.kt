@@ -13,8 +13,10 @@ import com.prodigit.bodhiattendance.data.local.security.BootSessionManager
 import com.prodigit.bodhiattendance.data.remote.DiagnosticBatch
 import com.prodigit.bodhiattendance.data.remote.DiagnosticItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.util.UUID
 
@@ -45,12 +47,12 @@ class AttendanceDiagnostics(context: Context) {
         }
     }
     /** Read-only local persistence summary; sent via the existing authenticated diagnostic outbox. */
-    suspend fun auditLocalPersistence(): Boolean {
+    suspend fun auditLocalPersistence(): Boolean = withContext(Dispatchers.IO) {
         val user = SessionManager(app).getUserId()
         val company = SessionManager(app).getCompanyId()
-        val device = DeviceIdManager(app).getDeviceId() ?: return false
-        if (user <= 0 || company <= 0) return false
-        return try {
+        val device = DeviceIdManager(app).getDeviceId() ?: return@withContext false
+        if (user <= 0 || company <= 0) return@withContext false
+        try {
             val events = AttendanceDatabase.getInstance(app).attendanceEventDao()
             val counts = PresenceEvidenceJournal(app).candidateCounts(user, company, device)
             val starts = events.countLocalBreakStarts(user, device)
@@ -60,8 +62,9 @@ class AttendanceDiagnostics(context: Context) {
             val lastStartGateResult = app.getSharedPreferences(
                 "attendance_monitor_start_diagnostics", Context.MODE_PRIVATE
             ).getString("last_result", "NOT_RECORDED") ?: "NOT_RECORDED"
+            val batterySummary = BatteryOptimizationHelper.diagnosticSummary(app)
             recordPersisted("LOCAL_EVIDENCE_AUDIT",
-                "roomBreakStarts=$starts; roomBreakEnds=$ends; roomUnsettled=$unsettled; sqliteCandidates=${counts.first}; sqliteActiveCandidates=${counts.second}; monitorRunning=${monitorState.running}; verificationPending=${monitorState.verificationPending}; lastStartGateResult=${lastStartGateResult.take(300)}")
+                "roomBreakStarts=$starts; roomBreakEnds=$ends; roomUnsettled=$unsettled; sqliteCandidates=${counts.first}; sqliteActiveCandidates=${counts.second}; monitorRunning=${monitorState.running}; standby=${monitorState.standby}; verificationPending=${monitorState.verificationPending}; $batterySummary; lastStartGateResult=${lastStartGateResult.take(300)}")
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { false }
     }

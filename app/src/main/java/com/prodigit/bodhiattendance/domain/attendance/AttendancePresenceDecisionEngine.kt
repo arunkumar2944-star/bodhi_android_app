@@ -23,7 +23,9 @@ data class OfficePresenceSnapshot(
 
     val capturedAtElapsedRealtimeMs: Long,
 
-    val observationUncertain: Boolean = false
+    val observationUncertain: Boolean = false,
+
+    val eveningCheckoutStartElapsedRealtimeMs: Long? = null
 
 ) {
 
@@ -685,29 +687,11 @@ object AttendancePresenceDecisionEngine {
 
 
         // ====================================================
-        // BREAK TIMING CONTEXT MUST EXIST
-        // ====================================================
-
-        val breakPhase =
-            currentPhase as?
-                    AttendanceEnginePhase.BreakActive
-
-
-        if (breakPhase == null) {
-
-            return AttendanceEngineDecision.Blocked(
-
-                nextPhase =
-                    currentPhase,
-
-                reason =
-                    "Employee is ON_BREAK but original absence timing context is unavailable"
-            )
-        }
-
-
-        // ====================================================
         // EMPLOYEE RETURNED TO VALID OFFICE PRESENCE
+        //
+        // Check valid office return BEFORE requiring breakPhase
+        // so background service recovery while ON_BREAK can
+        // always record BREAK_END when presence is restored.
         // ====================================================
 
         if (presence.isValidOfficePresence(policy)) {
@@ -734,16 +718,68 @@ object AttendancePresenceDecisionEngine {
 
 
         // ====================================================
-        // EMPLOYEE REMAINS ABSENT
+        // BREAK TIMING CONTEXT MUST EXIST FOR 90-MIN CHECKOUT
         // ====================================================
+
+        val breakPhase =
+            currentPhase as?
+                    AttendanceEnginePhase.BreakActive
+
+
+        if (breakPhase == null) {
+
+            return AttendanceEngineDecision.Blocked(
+
+                nextPhase =
+                    currentPhase,
+
+                reason =
+                    "Employee is ON_BREAK but original absence timing context is unavailable"
+            )
+        }
+
+
+        // ====================================================
+        // EMPLOYEE REMAINS ABSENT
+        //
+        // Evening-only checkout policy (>= 18:00 IST / 6:00 PM):
+        // During daytime client meetings or extended breaks before
+        // 18:00 IST, never classify automatic CHECK_OUT so returning
+        // to the office records BREAK_END and resumes WORKING.
+        // ====================================================
+
+        val eveningCheckoutStart =
+            presence.eveningCheckoutStartElapsedRealtimeMs
+
+        if (
+            eveningCheckoutStart != null &&
+            presence.capturedAtElapsedRealtimeMs < eveningCheckoutStart
+        ) {
+            return AttendanceEngineDecision
+                .NoAttendanceEvent(
+                    nextPhase =
+                        breakPhase,
+                    reason =
+                        "Daytime absence before 18:00 IST; keeping employee ON_BREAK until return or evening checkout window"
+                )
+        }
+
+        val effectiveCheckoutTimerStartElapsedMs =
+            if (eveningCheckoutStart != null) {
+                maxOf(
+                    breakPhase.absenceStartedElapsedRealtimeMs,
+                    eveningCheckoutStart
+                )
+            } else {
+                breakPhase.absenceStartedElapsedRealtimeMs
+            }
 
         val maximumAbsenceCompleted =
             AttendanceEngineTiming
                 .hasMaximumAbsenceCompleted(
 
                     absenceStartedElapsedRealtimeMs =
-                        breakPhase
-                            .absenceStartedElapsedRealtimeMs,
+                        effectiveCheckoutTimerStartElapsedMs,
 
                     currentElapsedRealtimeMs =
                         presence

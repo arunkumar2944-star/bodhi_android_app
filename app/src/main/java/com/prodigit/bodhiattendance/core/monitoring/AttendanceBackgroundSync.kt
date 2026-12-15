@@ -16,6 +16,8 @@ import kotlinx.coroutines.sync.withLock
 /** Network-only retries: no location, Wi-Fi observations or geofence registration. */
 object AttendanceBackgroundSync {
     private const val JOB_ID = 25300
+    private const val WATCHDOG_JOB_ID = 25306
+    private const val WATCHDOG_INTERVAL_MS = 15 * 60_000L
     private val mutex = Mutex()
     fun schedule(context: Context) {
         val scheduler = requireNotNull(context.getSystemService(JobScheduler::class.java))
@@ -24,7 +26,26 @@ object AttendanceBackgroundSync {
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
             .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
     }
-    fun cancel(context: Context) { requireNotNull(context.getSystemService(JobScheduler::class.java)).cancel(JOB_ID) }
+    fun scheduleWatchdog(context: Context) {
+        if (AttendancePrivacyPolicy.isPaused(context)) return
+        val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+        if (scheduler.getPendingJob(WATCHDOG_JOB_ID) != null) return
+        scheduler.schedule(
+            JobInfo.Builder(WATCHDOG_JOB_ID, ComponentName(context, AttendanceUploadJobService::class.java))
+                .setPeriodic(WATCHDOG_INTERVAL_MS)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true)
+                .build()
+        )
+    }
+    fun cancelWatchdog(context: Context) {
+        context.getSystemService(JobScheduler::class.java)?.cancel(WATCHDOG_JOB_ID)
+    }
+    fun cancel(context: Context) {
+        val scheduler = requireNotNull(context.getSystemService(JobScheduler::class.java))
+        scheduler.cancel(JOB_ID)
+        scheduler.cancel(WATCHDOG_JOB_ID)
+    }
     suspend fun run(context: Context, diagnostics: Boolean = true): Boolean = mutex.withLock {
         val user = SessionManager(context).getUserId()
         val device = DeviceIdManager(context).getDeviceId() ?: return@withLock true
@@ -71,10 +92,19 @@ class AttendanceUploadJobService : JobService() {
     private var task: Job? = null
     override fun onStartJob(params: JobParameters): Boolean {
         task = scope.launch {
-            val complete = try { AttendanceBackgroundSync.run(applicationContext) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { false }
-            jobFinished(params, !complete)
+            val complete = try {
+                val synced = AttendanceBackgroundSync.run(applicationContext)
+                if (AttendanceMonitorStartGate.canRunMonitoring(applicationContext) &&
+                    !AttendanceMonitorStatus.state.value.running
+                ) {
+                    AttendanceMonitorStartGate.onSystemRecovery(applicationContext)
+                } else if (!AttendanceMonitorStartGate.canRunMonitoring(applicationContext)) {
+                    AttendanceBackgroundSync.cancelWatchdog(applicationContext)
+                }
+                synced
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { false }
+            jobFinished(params, !complete && params.jobId != 25306)
         }
         return true
     }

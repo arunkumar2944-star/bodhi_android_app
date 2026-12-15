@@ -142,23 +142,144 @@ fun ViewScreen(
     val holidayInfo: (String) -> com.prodigit.bodhiattendance.ui.live.HolidayPresentation? = { date ->
         com.prodigit.bodhiattendance.ui.live.holidayPresentation(date, live.attendance, live.onDuty)
     }
-    val attendanceList = live.attendance.days.map { day ->
+    val todayLocalDate = runCatching { java.time.LocalDate.parse(live.attendance.today) }.getOrNull()
+    val earliestAllowedDate = todayLocalDate?.minusDays(89)
+    val inWindow: (String) -> Boolean = { iso ->
+        val d = runCatching { java.time.LocalDate.parse(iso) }.getOrNull()
+        d != null && (earliestAllowedDate == null || !d.isBefore(earliestAllowedDate)) && (todayLocalDate == null || !d.isAfter(todayLocalDate))
+    }
+
+    // Merge authoritative check-in days with approved On Duty, approved Leave, and approved WFH
+    val recordedDates = live.attendance.days.map { it.date }.toMutableSet()
+    val baseItems = mutableListOf<Pair<String, AttendanceViewItem>>()
+
+    live.attendance.days.forEach { day ->
         val holiday = holidayInfo(day.date)
-        AttendanceViewItem(
-            date = com.prodigit.bodhiattendance.ui.live.displayDate(day.date),
-            day = java.time.LocalDate.parse(day.date).dayOfWeek.toString().lowercase().replaceFirstChar { it.uppercase() },
-            checkIn = com.prodigit.bodhiattendance.ui.live.displayTime(day.checkInTimeMs),
-            checkOut = if (day.requiresReview) "Day-end closure" else com.prodigit.bodhiattendance.ui.live.displayTime(day.checkOutTimeMs),
-            workDuration = com.prodigit.bodhiattendance.ui.live.durationText(day.workMinutes),
-            status = if (day.requiresReview) "Needs review" else if (holiday != null) "HOLIDAY" else when(day.state) { "WORKING" -> "Working"; "ON_BREAK" -> "On Break"; "CHECKED_OUT" -> "Checked Out"; else -> day.state.replace('_',' ') },
-            officeName = day.officeName ?: "Office unavailable",
-            totalBreak = com.prodigit.bodhiattendance.ui.live.durationText(day.breakMinutes),
-            events = day.events,
-            closureReason = day.closureReason,
-            holidayTitle = holiday?.title,
-            holidayMessage = holiday?.message?.replace("Today is", "This date is")
+        baseItems.add(
+            day.date to AttendanceViewItem(
+                date = com.prodigit.bodhiattendance.ui.live.displayDate(day.date),
+                day = java.time.LocalDate.parse(day.date).dayOfWeek.toString().lowercase().replaceFirstChar { it.uppercase() },
+                checkIn = com.prodigit.bodhiattendance.ui.live.displayTime(day.checkInTimeMs),
+                checkOut = if (day.requiresReview) "Day-end closure" else com.prodigit.bodhiattendance.ui.live.displayTime(day.checkOutTimeMs),
+                workDuration = com.prodigit.bodhiattendance.ui.live.durationText(day.workMinutes),
+                status = if (day.requiresReview) "Needs review" else if (holiday != null) "HOLIDAY" else when (day.state) { "WORKING" -> "Working"; "ON_BREAK" -> "On Break"; "CHECKED_OUT" -> "Checked Out"; else -> day.state.replace('_', ' ') },
+                officeName = day.officeName ?: "Office unavailable",
+                totalBreak = com.prodigit.bodhiattendance.ui.live.durationText(day.breakMinutes),
+                events = day.events,
+                closureReason = day.closureReason,
+                holidayTitle = holiday?.title,
+                holidayMessage = holiday?.message?.replace("Today is", "This date is")
+            )
         )
     }
+
+    // Approved On Duty (from attendance read-model, onDuty endpoint, and approved ON_DUTY requests)
+    val onDutyMap = linkedMapOf<String, Triple<String, String, String>>()
+    live.attendance.approvedOnDuty.forEach { od ->
+        if (inWindow(od.date) && !onDutyMap.containsKey(od.date)) {
+            onDutyMap[od.date] = Triple(od.startTime ?: "09:00", od.endTime ?: "17:00", od.location?.takeIf { it.isNotBlank() } ?: "On Duty")
+        }
+    }
+    live.onDuty.orEmpty().filter { it.status.equals("APPROVED", ignoreCase = true) }.forEach { od ->
+        if (inWindow(od.date) && !onDutyMap.containsKey(od.date)) {
+            onDutyMap[od.date] = Triple(od.startTime.ifBlank { "09:00" }, od.endTime.ifBlank { "17:00" }, od.location.ifBlank { "On Duty" })
+        }
+    }
+    live.requests.orEmpty().filter { it.type == "ON_DUTY" && it.status.equals("APPROVED", ignoreCase = true) }.forEach { req ->
+        if (inWindow(req.requestDate) && !onDutyMap.containsKey(req.requestDate)) {
+            val parts = req.requestedTime?.split("-")
+            val st = parts?.getOrNull(0)?.trim().takeIf { !it.isNullOrBlank() } ?: "09:00"
+            val en = parts?.getOrNull(1)?.trim().takeIf { !it.isNullOrBlank() } ?: "17:00"
+            onDutyMap[req.requestDate] = Triple(st, en, req.subtype?.takeIf { it.isNotBlank() } ?: "On Duty")
+        }
+    }
+    onDutyMap.forEach { (isoDate, info) ->
+        if (recordedDates.add(isoDate)) {
+            baseItems.add(
+                isoDate to AttendanceViewItem(
+                    date = com.prodigit.bodhiattendance.ui.live.displayDate(isoDate),
+                    day = java.time.LocalDate.parse(isoDate).dayOfWeek.toString().lowercase().replaceFirstChar { it.uppercase() },
+                    checkIn = info.first,
+                    checkOut = info.second,
+                    workDuration = "On Duty",
+                    status = "On Duty",
+                    officeName = info.third,
+                    totalBreak = "--"
+                )
+            )
+        }
+    }
+
+    // Approved Leave (from attendance read-model and approved LEAVE requests, expanding multi-day ranges)
+    val leaveMap = linkedMapOf<String, String>()
+    live.attendance.approvedLeaves.forEach { lv ->
+        if (inWindow(lv.date) && !leaveMap.containsKey(lv.date)) {
+            leaveMap[lv.date] = lv.reason?.takeIf { it.isNotBlank() } ?: "Approved Leave"
+        }
+    }
+    live.requests.orEmpty().filter { it.type == "LEAVE" && it.status.equals("APPROVED", ignoreCase = true) }.forEach { req ->
+        val start = runCatching { java.time.LocalDate.parse(req.requestDate) }.getOrNull()
+        val end = runCatching { java.time.LocalDate.parse(req.endDate ?: req.requestDate) }.getOrNull() ?: start
+        if (start != null && end != null) {
+            var cursor: java.time.LocalDate = start
+            var guard = 0
+            while (!cursor.isAfter(end) && guard < 60) {
+                val iso = cursor.toString()
+                if (inWindow(iso) && !leaveMap.containsKey(iso)) {
+                    leaveMap[iso] = req.description.ifBlank { "Approved Leave" }
+                }
+                cursor = cursor.plusDays(1)
+                guard++
+            }
+        }
+    }
+    leaveMap.forEach { (isoDate, reason) ->
+        if (recordedDates.add(isoDate)) {
+            baseItems.add(
+                isoDate to AttendanceViewItem(
+                    date = com.prodigit.bodhiattendance.ui.live.displayDate(isoDate),
+                    day = java.time.LocalDate.parse(isoDate).dayOfWeek.toString().lowercase().replaceFirstChar { it.uppercase() },
+                    checkIn = "--",
+                    checkOut = "--",
+                    workDuration = "Approved Leave",
+                    status = "Leave",
+                    officeName = reason,
+                    totalBreak = "--"
+                )
+            )
+        }
+    }
+
+    // Approved Work From Home
+    val wfhMap = linkedMapOf<String, String>()
+    live.attendance.approvedWfh.forEach { w ->
+        if (inWindow(w.date) && !wfhMap.containsKey(w.date)) {
+            wfhMap[w.date] = w.reason?.takeIf { it.isNotBlank() } ?: "Work From Home"
+        }
+    }
+    live.requests.orEmpty().filter { it.type == "WORK_FROM_HOME" && it.status.equals("APPROVED", ignoreCase = true) }.forEach { req ->
+        if (inWindow(req.requestDate) && !wfhMap.containsKey(req.requestDate)) {
+            wfhMap[req.requestDate] = req.description.ifBlank { "Work From Home" }
+        }
+    }
+    wfhMap.forEach { (isoDate, reason) ->
+        if (recordedDates.add(isoDate)) {
+            baseItems.add(
+                isoDate to AttendanceViewItem(
+                    date = com.prodigit.bodhiattendance.ui.live.displayDate(isoDate),
+                    day = java.time.LocalDate.parse(isoDate).dayOfWeek.toString().lowercase().replaceFirstChar { it.uppercase() },
+                    checkIn = "--",
+                    checkOut = "--",
+                    workDuration = "WFH",
+                    status = "WFH",
+                    officeName = reason,
+                    totalBreak = "--"
+                )
+            )
+        }
+    }
+
+    val attendanceList = baseItems.sortedByDescending { it.first }.map { it.second }
 
     val confirmedHolidays = live.attendance.holidays.toSet()
 
@@ -545,7 +666,10 @@ private fun AttendanceWeekStrip(
                     day = dayFormat.format(calendar.time),
                     date = calendar.get(Calendar.DAY_OF_MONTH).toString(),
                     statusColor = when (status) {
-                        "Present", "Working" -> Color(0xFF1AB455)
+                        "Present", "Working", "Checked Out" -> Color(0xFF1AB455)
+                        "On Duty" -> Color(0xFF0284C7)
+                        "Leave" -> Color(0xFF7C3AED)
+                        "WFH" -> Color(0xFF0D9488)
                         "Absent" -> Color(0xFFF03649)
                         "HOLIDAY" -> Color(0xFF2563EB)
                         else -> Color(0xFF98A1BB)
@@ -688,6 +812,9 @@ private fun MonthlySummarySection(year: Int, month: Int) {
             )
 
 
+            val serverAbsentDates = live.attendance?.absentDates
+            val absentInMonth = serverAbsentDates?.count { it.startsWith(monthKey) }
+
             SummaryCard(
 
                 modifier =
@@ -699,10 +826,11 @@ private fun MonthlySummarySection(year: Int, month: Int) {
                     "Absent",
 
                 value =
-                    "Not supplied",
+                    absentInMonth?.toString() ?: "--",
 
                 subtitle =
-                    "CRM absence roster unavailable",
+                    if (absentInMonth != null) "Working days absent in month"
+                    else "Syncing CRM attendance summary",
 
                 icon =
                     Icons.Outlined.CalendarMonth,
@@ -2559,6 +2687,9 @@ private fun StatusChip(
         "present" -> scheme.primaryContainer to scheme.onPrimaryContainer
         "working" -> scheme.primaryContainer to scheme.onPrimaryContainer
         "checked out" -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        "on duty" -> Color(0xFFE0F2FE) to Color(0xFF0369A1)
+        "leave" -> Color(0xFFF3E8FF) to Color(0xFF6D28D9)
+        "wfh" -> Color(0xFFCCFBF1) to Color(0xFF0F766E)
         "on break" -> scheme.tertiaryContainer to scheme.onTertiaryContainer
         "needs review" -> scheme.errorContainer to scheme.onErrorContainer
         "absent" -> scheme.errorContainer to scheme.onErrorContainer

@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
@@ -27,17 +28,22 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.prodigit.bodhiattendance.core.monitoring.BatteryOptimizationHelper
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -203,6 +209,8 @@ fun OnboardingScreen(
 
             uiState.notificationPermissionGranted,
 
+            uiState.batteryOptimizationIgnored,
+
             uiState.offlineStorageReady,
 
             uiState.deviceRegistered
@@ -223,7 +231,9 @@ fun OnboardingScreen(
 
             uiState.bluetoothReady,
 
-            uiState.notificationPermissionGranted
+            uiState.notificationPermissionGranted,
+
+            uiState.batteryOptimizationIgnored
 
         ).count {
             it
@@ -445,7 +455,7 @@ fun OnboardingScreen(
                     completedSteps,
 
                 total =
-                    5
+                    6
             )
 
 
@@ -467,10 +477,10 @@ fun OnboardingScreen(
                     "REQUIRED PERMISSIONS",
 
                 status =
-                    "$permissionCompletedSteps / 3 Complete",
+                    "$permissionCompletedSteps / 4 Complete",
 
                 completed =
-                    permissionCompletedSteps == 3
+                    permissionCompletedSteps == 4
             )
 
 
@@ -869,6 +879,114 @@ fun OnboardingScreen(
                     }
                 }
             )
+
+
+            // =================================================================
+            // BACKGROUND BATTERY ACCESS (UNRESTRICTED)
+            // =================================================================
+
+            Spacer(
+                modifier =
+                    Modifier.height(
+                        11.dp
+                    )
+            )
+
+
+            ModernSetupCard(
+
+                icon =
+                    Icons.Default.BatteryChargingFull,
+
+                title =
+                    "Background Battery Access",
+
+                description =
+                    if (uiState.batteryOptimizationIgnored) {
+                        "Unrestricted battery enabled for reliable automatic attendance"
+                    } else {
+                        "Set Battery → Unrestricted so automatic attendance is not paused in background"
+                    },
+
+                ready =
+                    uiState.batteryOptimizationIgnored,
+
+                actionText =
+                    if (uiState.batteryOptimizationIgnored) {
+                        "Enabled"
+                    } else {
+                        "Allow"
+                    },
+
+                actionEnabled =
+                    true,
+
+                iconBackground =
+                    Color(
+                        0xFFE6F7EE
+                    ),
+
+                iconColor =
+                    Color(
+                        0xFF0BA968
+                    ),
+
+                onClick = {
+                    BatteryOptimizationHelper.openBatteryOptimizationSettings(context)
+                }
+            )
+
+            if (!uiState.batteryOptimizationIgnored) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        BatteryOptimizationHelper.openBatteryOptimizationSettings(context)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, OnboardingBlue.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "Allow Unrestricted Battery",
+                        color = OnboardingBlue,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = BatteryOptimizationHelper.batteryStepInstruction(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnboardingTextSecondary
+                )
+            }
+
+            BatteryOptimizationHelper.oemGuidanceNote()?.let { oemNote ->
+                val hasOemSettings = remember {
+                    BatteryOptimizationHelper.hasOemBackgroundSettings(context)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = oemNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnboardingTextSecondary
+                )
+                if (hasOemSettings) {
+                    TextButton(
+                        onClick = { BatteryOptimizationHelper.openOemBackgroundSettings(context) },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Open Device Background Settings (Optional)",
+                            color = OnboardingBlue,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
 
 
             // =================================================================

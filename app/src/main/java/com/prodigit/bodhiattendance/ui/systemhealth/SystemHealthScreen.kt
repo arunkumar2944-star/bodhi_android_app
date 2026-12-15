@@ -74,6 +74,11 @@ fun SystemHealthScreen(
         }
     }
     val live = com.prodigit.bodhiattendance.ui.live.liveUiState()
+    LaunchedEffect(live.refreshEpoch) {
+        if (live.refreshEpoch > 0) {
+            viewModel.refreshHealth()
+        }
+    }
     val day = live.attendance?.let { read -> read.days.firstOrNull { it.date == read.today } }
     val office = live.configuration?.locations?.firstOrNull { it.id == day?.officeId }
         ?: live.configuration?.locations?.firstOrNull()

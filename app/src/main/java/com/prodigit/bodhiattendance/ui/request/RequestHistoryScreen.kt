@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.prodigit.bodhiattendance.ui.theme.isBodhiDarkTheme
 
 // =====================================================
 // MODELS - Can later be mapped from CRM API DTOs
@@ -52,7 +53,9 @@ data class BodhiRequest(
     val durationMinutes: Int? = null,
     val reviewedBy: String? = null,
     val reviewedAt: String? = null,
-    val reviewRemarks: String? = null
+    val reviewRemarks: String? = null,
+    val subtype: String? = null,
+    val requestedTime: String? = null
 )
 
 // =====================================================
@@ -60,41 +63,44 @@ data class BodhiRequest(
 // =====================================================
 
 private val PageBg: Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+    @Composable get() = MaterialTheme.colorScheme.background
 private val TextDark: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
 private val TextMuted: Color
     @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-private val BrandBlue = Color(0xFF1769E8)
+private val BrandBlue: Color
+    @Composable get() = MaterialTheme.colorScheme.primary
 private val Stroke: Color
     @Composable get() = MaterialTheme.colorScheme.outlineVariant
-private fun statusColor(status: BodhiRequestStatus): Color =
-    when (status) {
-        BodhiRequestStatus.PENDING -> Color(0xFFB96E00)
-        BodhiRequestStatus.APPROVED -> Color(0xFF16865C)
-        BodhiRequestStatus.REJECTED -> Color(0xFFD64154)
-        BodhiRequestStatus.CANCELLED -> Color(0xFF64748B)
+
+@Composable
+private fun statusColor(status: BodhiRequestStatus): Color {
+    val dark = isBodhiDarkTheme
+    return when (status) {
+        BodhiRequestStatus.PENDING -> if (dark) Color(0xFFFBBF24) else Color(0xFFB96E00)
+        BodhiRequestStatus.APPROVED -> if (dark) Color(0xFF34D399) else Color(0xFF16865C)
+        BodhiRequestStatus.REJECTED -> if (dark) Color(0xFFFB7185) else Color(0xFFD64154)
+        BodhiRequestStatus.CANCELLED -> if (dark) Color(0xFF94A3B8) else Color(0xFF64748B)
     }
+}
 
 @Composable
 private fun statusBackground(
     status: BodhiRequestStatus
-): Color = when (status) {
-    BodhiRequestStatus.PENDING -> MaterialTheme.colorScheme.surfaceVariant
-    BodhiRequestStatus.APPROVED -> MaterialTheme.colorScheme.surfaceVariant
-    BodhiRequestStatus.REJECTED -> MaterialTheme.colorScheme.surfaceVariant
-    BodhiRequestStatus.CANCELLED -> MaterialTheme.colorScheme.surfaceVariant
-}
+): Color = statusColor(status).copy(alpha = if (isBodhiDarkTheme) 0.18f else 0.12f)
 
-private fun requestColor(type: BodhiRequestType): Color =
-    when (type) {
-        BodhiRequestType.PERMISSION -> Color(0xFFE6A12E)
-        BodhiRequestType.REGULARIZATION -> BrandBlue
-        BodhiRequestType.ATTENDANCE_ISSUE -> Color(0xFF14986D)
-        BodhiRequestType.LEAVE -> Color(0xFF5C6BC0)
-        BodhiRequestType.ON_DUTY -> Color(0xFF0288D1)
-        BodhiRequestType.WORK_FROM_HOME -> Color(0xFF00897B)
+@Composable
+private fun requestColor(type: BodhiRequestType): Color {
+    val dark = isBodhiDarkTheme
+    return when (type) {
+        BodhiRequestType.PERMISSION -> if (dark) Color(0xFFFBBF24) else Color(0xFFE6A12E)
+        BodhiRequestType.REGULARIZATION -> if (dark) Color(0xFF7AA7FF) else Color(0xFF1769E8)
+        BodhiRequestType.ATTENDANCE_ISSUE -> if (dark) Color(0xFF34D399) else Color(0xFF14986D)
+        BodhiRequestType.LEAVE -> if (dark) Color(0xFF9FA8DA) else Color(0xFF5C6BC0)
+        BodhiRequestType.ON_DUTY -> if (dark) Color(0xFF4FC3F7) else Color(0xFF0288D1)
+        BodhiRequestType.WORK_FROM_HOME -> if (dark) Color(0xFF4DB6AC) else Color(0xFF00897B)
     }
+}
 
 // =====================================================
 // REQUEST HISTORY SCREEN
@@ -105,11 +111,20 @@ fun RequestHistoryScreen(
     requests: List<BodhiRequest>,
     onBack: () -> Unit,
     onRequestClick: (String) -> Unit,
+    onCancelRequest: ((String) -> Unit)? = null,
+    cancelling: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by remember {
         mutableStateOf("All")
     }
+    var requestToCancel by remember {
+        mutableStateOf<BodhiRequest?>(null)
+    }
+    val cancelDangerColor = if (isBodhiDarkTheme) Color(0xFFFB7185) else Color(0xFFD64154)
+    val activeCancelTarget = requestToCancel
+        ?.let { target -> requests.firstOrNull { it.id == target.id } }
+        ?.takeIf { RequestCancellationPolicy.canCancel(it.status) }
 
     val filters = listOf(
         "All", "Pending", "Approved", "Rejected"
@@ -190,10 +205,14 @@ fun RequestHistoryScreen(
                                 },
                                 colors = FilterChipDefaults
                                     .filterChipColors(
+                                        containerColor =
+                                            MaterialTheme.colorScheme.surface,
+                                        labelColor =
+                                            TextMuted,
                                         selectedContainerColor =
-                                            MaterialTheme.colorScheme.surfaceVariant,
+                                            MaterialTheme.colorScheme.primaryContainer,
                                         selectedLabelColor =
-                                            BrandBlue
+                                            MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                             )
                         }
@@ -254,10 +273,48 @@ fun RequestHistoryScreen(
                     request = request,
                     onClick = {
                         onRequestClick(request.id)
-                    }
+                    },
+                    onCancelClick = if (
+                        RequestCancellationPolicy.canCancel(request.status) &&
+                        onCancelRequest != null
+                    ) {
+                        { requestToCancel = request }
+                    } else {
+                        null
+                    },
+                    cancelling = cancelling
                 )
             }
         }
+    }
+
+    if (activeCancelTarget != null && onCancelRequest != null) {
+        AlertDialog(
+            onDismissRequest = { requestToCancel = null },
+            title = { Text("Cancel Request?") },
+            text = {
+                Text(
+                    "Are you sure you want to cancel this pending ${activeCancelTarget.type.label.lowercase()} for ${activeCancelTarget.requestDate}?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val targetId = activeCancelTarget.id
+                        requestToCancel = null
+                        onCancelRequest(targetId)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = cancelDangerColor)
+                ) {
+                    Text("Yes, Cancel", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { requestToCancel = null }) {
+                    Text("Keep Request")
+                }
+            }
+        )
     }
 }
 
@@ -268,8 +325,11 @@ fun RequestHistoryScreen(
 @Composable
 private fun RequestHistoryCard(
     request: BodhiRequest,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onCancelClick: (() -> Unit)? = null,
+    cancelling: Boolean = false
 ) {
+    val cancelDanger = if (isBodhiDarkTheme) Color(0xFFFB7185) else Color(0xFFD64154)
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -357,7 +417,8 @@ private fun RequestHistoryCard(
                 Text(
                     request.requestDate,
                     color = TextMuted,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f)
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -376,6 +437,32 @@ private fun RequestHistoryCard(
                     )
                 }
             }
+
+            if (RequestCancellationPolicy.canCancel(request.status) && onCancelClick != null) {
+                OutlinedButton(
+                    onClick = onCancelClick,
+                    enabled = !cancelling,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, cancelDanger),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = cancelDanger),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Cancel,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (cancelling) "Cancelling…" else "Cancel Request",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
     }
 }
@@ -390,41 +477,44 @@ fun RequestChildHeader(
     subtitle: String,
     onBack: () -> Unit
 ) {
-    Surface(
-        color = Color.White,
-        shadowElevation = 2.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = 6.dp,
-                    vertical = 10.dp
-                ),
-            verticalAlignment = Alignment.CenterVertically
+    Column {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 1.dp
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = TextDark
-                )
-            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = 6.dp,
+                        vertical = 10.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextDark
+                    )
+                }
 
-            Column {
-                Text(
-                    title,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextDark
-                )
-                Text(
-                    subtitle,
-                    fontSize = 11.sp,
-                    color = TextMuted
-                )
+                Column {
+                    Text(
+                        title,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextDark
+                    )
+                    Text(
+                        subtitle,
+                        fontSize = 11.sp,
+                        color = TextMuted
+                    )
+                }
             }
         }
+        HorizontalDivider(color = Stroke)
     }
 }
 

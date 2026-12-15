@@ -16,14 +16,26 @@ import androidx.compose.material3.Surface
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.prodigit.bodhiattendance.ui.navigation.AppNavigation
 import com.prodigit.bodhiattendance.ui.theme.CRMAttendanceTheme
-class MainActivity : FragmentActivity() {
-    private val checkoutReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
-            if (intent.action == com.prodigit.bodhiattendance.core.monitoring.AttendancePrivacyPolicy.CLOSE_AFTER_CHECKOUT) {
-                finishAndRemoveTask()
-            }
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+object NotificationIntentBus {
+    private val _pendingIntent = MutableStateFlow<android.content.Intent?>(null)
+    val pendingIntent: StateFlow<android.content.Intent?> = _pendingIntent
+
+    fun publish(intent: android.content.Intent?) {
+        val type = intent?.getStringExtra("type") ?: return
+        if (type.isNotBlank()) {
+            _pendingIntent.value = android.content.Intent(intent)
         }
     }
+
+    fun consume() {
+        _pendingIntent.value = null
+    }
+}
+
+class MainActivity : FragmentActivity() {
     private val clockReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
             if (intent.action == android.content.Intent.ACTION_TIME_CHANGED) captureClockDiagnostics(timeChanged = true)
@@ -50,8 +62,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(clockReceiver)
-        unregisterReceiver(checkoutReceiver)
+        runCatching { unregisterReceiver(clockReceiver) }
         super.onDestroy()
     }
 
@@ -74,14 +85,12 @@ class MainActivity : FragmentActivity() {
 
         super.onCreate(savedInstanceState)
         com.prodigit.bodhiattendance.core.monitoring.AttendancePrivacyPolicy.removeLegacyAutomation(applicationContext)
-        androidx.core.content.ContextCompat.registerReceiver(this, checkoutReceiver,
-            android.content.IntentFilter(com.prodigit.bodhiattendance.core.monitoring.AttendancePrivacyPolicy.CLOSE_AFTER_CHECKOUT),
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         androidx.core.content.ContextCompat.registerReceiver(this, clockReceiver,
             android.content.IntentFilter(android.content.Intent.ACTION_TIME_CHANGED),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         handleCalibrationIntent(intent)
         handleUiResetIntent(intent)
+        NotificationIntentBus.publish(intent)
 
         // =====================================================
         // APP UI
@@ -114,6 +123,7 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         handleCalibrationIntent(intent)
         handleUiResetIntent(intent)
+        NotificationIntentBus.publish(intent)
         if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
             AttendanceMonitorStartGate.onActivityResumed(applicationContext)
         }

@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 
 import com.prodigit.bodhiattendance.core.device.DeviceIdManager
+import com.prodigit.bodhiattendance.core.monitoring.BatteryOptimizationHelper
 import com.prodigit.bodhiattendance.core.network.RetrofitClient
 import com.prodigit.bodhiattendance.core.permission.OnboardingPermissionManager
 import com.prodigit.bodhiattendance.core.session.SessionManager
@@ -190,7 +191,11 @@ class OnboardingViewModel(
 
                 notificationPermissionGranted =
                     permissionManager
-                        .hasNotificationPermission()
+                        .hasNotificationPermission(),
+
+                batteryOptimizationIgnored =
+                    BatteryOptimizationHelper
+                        .isIgnoringBatteryOptimizations(appContext)
             )
     }
 

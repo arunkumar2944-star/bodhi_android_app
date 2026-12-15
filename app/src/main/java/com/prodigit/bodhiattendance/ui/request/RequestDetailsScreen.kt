@@ -19,16 +19,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.prodigit.bodhiattendance.ui.theme.isBodhiDarkTheme
 
 private val DetailBackground: Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+    @Composable get() = MaterialTheme.colorScheme.background
 private val DetailText: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
 private val DetailMuted: Color
     @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 private val DetailBorder: Color
     @Composable get() = MaterialTheme.colorScheme.outlineVariant
-private val DetailBlue = Color(0xFF1769E8)
+private val DetailBlue: Color
+    @Composable get() = MaterialTheme.colorScheme.primary
+private val DetailDanger: Color
+    @Composable get() = if (isBodhiDarkTheme) Color(0xFFFB7185) else Color(0xFFD64154)
+
+private fun formatSubtypeLabel(subtype: String?): String? {
+    if (subtype.isNullOrBlank()) return null
+    return when (subtype) {
+        "MISSED_CHECK_IN" -> "Missed Check-In"
+        "MISSED_CHECK_OUT" -> "Missed Check-Out"
+        "MISSED_BREAK_START" -> "Missed Break Start"
+        "MISSED_BREAK_END" -> "Missed Break End"
+        "INCORRECT_STATUS" -> "Incorrect Attendance Status"
+        "LATE_ARRIVAL" -> "Late Arrival"
+        "EARLY_LEAVE" -> "Early Departure"
+        "FULL_DAY" -> "Full Day"
+        "FIRST_HALF" -> "First Half"
+        "SECOND_HALF" -> "Second Half"
+        else -> subtype.replace('_', ' ')
+    }
+}
 
 @Composable
 fun RequestDetailsScreen(
@@ -107,13 +128,13 @@ fun RequestDetailsScreen(
                         contentDescription = null,
                         tint = when (request.status) {
                             BodhiRequestStatus.APPROVED ->
-                                Color(0xFF16865C)
+                                if (isBodhiDarkTheme) Color(0xFF34D399) else Color(0xFF16865C)
                             BodhiRequestStatus.REJECTED ->
-                                Color(0xFFD64154)
+                                if (isBodhiDarkTheme) Color(0xFFFB7185) else Color(0xFFD64154)
                             BodhiRequestStatus.PENDING ->
-                                Color(0xFFC3831F)
+                                if (isBodhiDarkTheme) Color(0xFFFBBF24) else Color(0xFFC3831F)
                             BodhiRequestStatus.CANCELLED ->
-                                Color(0xFF64748B)
+                                if (isBodhiDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
                         },
                         modifier = Modifier.size(40.dp)
                     )
@@ -151,6 +172,20 @@ fun RequestDetailsScreen(
                     "Attendance / Permission Date",
                     request.requestDate
                 )
+
+                formatSubtypeLabel(request.subtype)?.let { subLabel ->
+                    DetailRow(
+                        "Category / Subtype",
+                        subLabel
+                    )
+                }
+
+                request.requestedTime?.takeIf { it.isNotBlank() }?.let { reqTime ->
+                    DetailRow(
+                        if (request.type == BodhiRequestType.ON_DUTY) "Time Window" else "Proposed Event Time",
+                        "$reqTime IST"
+                    )
+                }
 
                 if (request.durationMinutes != null) {
                     DetailRow(
@@ -234,7 +269,7 @@ fun RequestDetailsScreen(
                 }
             }
 
-            if (request.status == BodhiRequestStatus.PENDING && onCancelRequest != null) {
+            if (RequestCancellationPolicy.canCancel(request.status) && onCancelRequest != null) {
                 OutlinedButton(
                     onClick = { showCancelDialog = true },
                     enabled = !cancelling,
@@ -242,8 +277,8 @@ fun RequestDetailsScreen(
                         .fillMaxWidth()
                         .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFFD64154)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD64154))
+                    border = BorderStroke(1.dp, DetailDanger),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DetailDanger)
                 ) {
                     Icon(
                         Icons.Default.Cancel,
@@ -291,7 +326,12 @@ fun RequestDetailsScreen(
         }
     }
 
-    if (showCancelDialog && request != null && onCancelRequest != null) {
+    if (
+        showCancelDialog &&
+        request != null &&
+        RequestCancellationPolicy.canCancel(request.status) &&
+        onCancelRequest != null
+    ) {
         AlertDialog(
             onDismissRequest = { showCancelDialog = false },
             title = { Text("Cancel Request?") },
@@ -300,9 +340,11 @@ fun RequestDetailsScreen(
                 TextButton(
                     onClick = {
                         showCancelDialog = false
-                        onCancelRequest(request.id)
+                        if (RequestCancellationPolicy.canCancel(request.status)) {
+                            onCancelRequest(request.id)
+                        }
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFD64154))
+                    colors = ButtonDefaults.textButtonColors(contentColor = DetailDanger)
                 ) {
                     Text("Yes, Cancel", fontWeight = FontWeight.Bold)
                 }

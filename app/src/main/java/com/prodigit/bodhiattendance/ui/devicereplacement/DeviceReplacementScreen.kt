@@ -182,8 +182,27 @@ fun DeviceReplacementScreen(onRecoveryCompleted: () -> Unit = {}) {
                     .statusBarsPadding()
                     .padding(top = 6.dp)
             ) {
-                AppMasterHeader()
+                AppMasterHeader(
+                    onRefresh = {
+                        if (!loading) {
+                            loading = true
+                            refreshSequence++
+                            activationRetry++
+                        }
+                    },
+                    isRefreshing = loading
+                )
             }
+            if (loading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.prodigit.bodhiattendance.ui.common.BodhiOrbitLoadingComponent()
+                }
+            } else {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,10 +229,6 @@ fun DeviceReplacementScreen(onRecoveryCompleted: () -> Unit = {}) {
         )
 
         when {
-            loading -> {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text("Checking your existing request…")
-            }
             !verified -> {
                 Card {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -338,6 +353,7 @@ fun DeviceReplacementScreen(onRecoveryCompleted: () -> Unit = {}) {
         message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
+            }
             }
         }
     }

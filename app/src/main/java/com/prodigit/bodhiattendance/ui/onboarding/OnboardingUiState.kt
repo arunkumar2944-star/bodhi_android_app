@@ -28,6 +28,13 @@ data class OnboardingUiState(
 
 
     // ============================================================
+    // BATTERY OPTIMIZATION
+    // ============================================================
+
+    val batteryOptimizationIgnored: Boolean = false,
+
+
+    // ============================================================
     // OFFLINE DATABASE
     // ============================================================
 
@@ -93,13 +100,14 @@ data class OnboardingUiState(
     // ============================================================
     // CAN CONTINUE
     //
-    // ALL five mandatory onboarding requirements must be ready.
+    // ALL six mandatory onboarding requirements must be ready.
     //
     // 1. Location
     // 2. Bluetooth
     // 3. Notifications
-    // 4. Offline Room database
-    // 5. Device registration
+    // 4. Unrestricted battery
+    // 5. Offline Room database
+    // 6. Device registration
     // ============================================================
 
     val canContinue: Boolean
@@ -107,6 +115,7 @@ data class OnboardingUiState(
             locationReady &&
                     bluetoothReady &&
                     notificationPermissionGranted &&
+                    batteryOptimizationIgnored &&
                     offlineStorageReady &&
                     deviceRegistered
 }

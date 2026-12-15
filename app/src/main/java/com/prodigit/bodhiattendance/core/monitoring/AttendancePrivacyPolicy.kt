@@ -35,18 +35,16 @@ object AttendancePrivacyPolicy {
         OfflineWorkSessionStore.clear(c, reason)
         if (!isPaused(c)) {
             prefs(c).edit().putBoolean("paused", true).putString("checkout_day", serverDay).commit()
-            checkoutShutdownRequested = true
-            c.sendBroadcast(Intent(CLOSE_AFTER_CHECKOUT).setPackage(c.packageName))
+            checkoutShutdownRequested = false
         }
+        AttendanceBackgroundSync.cancelWatchdog(c)
         removeLegacyAutomation(c)
         AttendanceBackgroundSync.schedule(c) // Saved records only; no sensors or monitoring startup.
     }
-    fun terminateAfterCheckoutCleanup(c: Context) {
-        if (!checkoutShutdownRequested) return
+    fun terminateAfterCheckoutCleanup(@Suppress("UNUSED_PARAMETER") c: Context) {
+        // Monitoring service, sensors, alarms and geofences are already stopped.
+        // Never kill the app process so employees can still open the UI after checkout.
         checkoutShutdownRequested = false
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (isPaused(c)) android.os.Process.killProcess(android.os.Process.myPid())
-        }, 500L)
     }
     fun resumeAfterServerValidation(c: Context) {
         prefs(c).edit().putBoolean("paused", false).apply()

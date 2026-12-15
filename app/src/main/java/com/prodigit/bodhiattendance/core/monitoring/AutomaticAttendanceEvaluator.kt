@@ -149,11 +149,17 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
         }
         // A return may be to another active office of the same company.
         // Require unambiguous accurate presence plus that office's own Wi-Fi policy.
+        // When verified Office Wi-Fi BSSID is matched indoors while ON_BREAK, allow indoor
+        // GPS accuracy up to 50m so returning from break indoors does not stall in UNCERTAIN.
         val returnOffice = if (snapshot.attendanceState == AttendanceState.ON_BREAK) offices.filter { candidate ->
+            val candidateWifiMatched = !wifiDisconnected && bssid != null &&
+                candidate.wifiAccessPoints.any { it.bssid.equals(bssid, true) }
+            val maxAllowedAccuracy = candidate.maxAccuracyMeters?.let { limit ->
+                if (candidateWifiMatched) maxOf(limit, OUTSIDE_DEPARTURE_MAX_ACCURACY_METERS) else limit
+            }
             candidate.geofenceRadiusMeters > 0 && distance(candidate) <= candidate.geofenceRadiusMeters &&
-                candidate.maxAccuracyMeters?.let { location.accuracy <= it } == true &&
-                (candidate.wifiRequired == false || (!wifiDisconnected && bssid != null &&
-                    candidate.wifiAccessPoints.any { it.bssid.equals(bssid, true) }))
+                maxAllowedAccuracy?.let { location.accuracy <= it } == true &&
+                (candidate.wifiRequired == false || candidateWifiMatched)
         }.singleOrNull() else null
         val office = returnOffice ?: if (boundOfficeId != null) offices.firstOrNull { it.id == boundOfficeId } else
             offices.filter { it.geofenceRadiusMeters > 0 && distance(it) <= it.geofenceRadiusMeters }
@@ -162,6 +168,17 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
             // Retain uncertainty for review, never invent office presence.
             val reviewOffice = offices.filter { candidate -> !wifiDisconnected && bssid != null &&
                 candidate.wifiAccessPoints.any { it.bssid.equals(bssid, true) } }.singleOrNull()
+            if (!AttendanceMonitoringStagePolicy.shouldRecordOffsiteEvidence(
+                    attendanceState = snapshot.attendanceState,
+                    matchedReviewOffice = reviewOffice != null
+                )
+            ) {
+                diagnostics.record(
+                    "ENGINE",
+                    "Evaluation paused: off-site standby (no office Wi-Fi or geofence match; coordinates not recorded)"
+                )
+                return@withLock
+            }
             reviewEvidence.record(location, bssid, wifiDisconnected, reviewOffice, "UNCERTAIN", snapshot.attendanceState?.name ?: "UNKNOWN")
             journal.record(location, null, false, "UNCERTAIN")
             diagnostics.record("ENGINE", "Evaluation paused: no unambiguous CRM office; absence is not inferred")
@@ -183,9 +200,12 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
                 needsContinuityChecks = true
                 nextVerificationElapsedMs = android.os.SystemClock.elapsedRealtime() + 20_000L
             }
+            val eveningCheckoutStartElapsedMs = workdayDeadlineElapsedMs?.let {
+                WorkdayBoundary.eveningCheckoutStartElapsed(it)
+            }
             val evidence = AttendanceEngineEvidence(latitude = location.latitude, longitude = location.longitude,
                 accuracyMeters = location.accuracy.toDouble(), capturedAtElapsedRealtimeMs = location.elapsedRealtimeNanos / 1_000_000L,
-                observationUncertain = true)
+                observationUncertain = true, eveningCheckoutStartElapsedRealtimeMs = eveningCheckoutStartElapsedMs)
             if (workdayEnded()) return
             provider.runtimeSession.evaluate(token, session.getUserId(), session.getCompanyId(), deviceId, evidence, policy)
             val reportedWifiMatch = bssid?.takeUnless { wifiDisconnected }?.takeIf {
@@ -274,13 +294,17 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
             diagnostics.record("ENGINE", "Waiting for CRM office presence verification")
             return@withLock
         }
+        val eveningCheckoutStartElapsedMs = workdayDeadlineElapsedMs?.let {
+            WorkdayBoundary.eveningCheckoutStartElapsed(it)
+        }
         val evidence = AttendanceEngineEvidence(
             latitude = location.latitude, longitude = location.longitude,
             accuracyMeters = location.accuracy.toDouble(), geofenceVerified = inside,
             wifiVerified = wifiVerified, wifiBssid = readableBssid,
             capturedAtElapsedRealtimeMs = location.elapsedRealtimeNanos / 1_000_000L,
             arrivalProof = if (!OfflineWorkSessionStore.isOffline() && snapshot.attendanceState == AttendanceState.NOT_CHECKED_IN && inside && wifiVerified)
-                arrivals.confirmation(office.id, readableBssid, location.elapsedRealtimeNanos / 1_000_000L) else null
+                arrivals.confirmation(office.id, readableBssid, location.elapsedRealtimeNanos / 1_000_000L) else null,
+            eveningCheckoutStartElapsedRealtimeMs = eveningCheckoutStartElapsedMs
         )
         evidence.arrivalProof?.let { proof -> diagnostics.record("ARRIVAL_CONFIRMED",
             "officeId=${office.id}; candidate=${proof.id}; arrivalElapsedMs=${proof.observedElapsedMs}; confirmedElapsedMs=${proof.confirmedElapsedMs}") }
@@ -302,7 +326,12 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
         diagnostics.record("ENGINE_PHASE", "state=${snapshot.attendanceState}; before=${snapshot.phase}; after=$phase; officeId=${office.id}; graceMs=${policy.gracePeriodMs}")
         nextVerificationElapsedMs = when (phase) {
             is AttendanceEnginePhase.AbsenceGrace -> phase.absenceStartedElapsedRealtimeMs + policy.gracePeriodMs
-            is AttendanceEnginePhase.BreakActive -> phase.absenceStartedElapsedRealtimeMs + policy.maximumAbsenceMs
+            is AttendanceEnginePhase.BreakActive -> {
+                val checkoutTimerStart = eveningCheckoutStartElapsedMs?.let {
+                    maxOf(phase.absenceStartedElapsedRealtimeMs, it)
+                } ?: phase.absenceStartedElapsedRealtimeMs
+                checkoutTimerStart + policy.maximumAbsenceMs
+            }
             else -> null
         }
         diagnostics.record("ENGINE", "CRM officeId=${office.id}; evaluation=$result")
@@ -332,6 +361,13 @@ class AutomaticAttendanceEvaluator(context: Context, private val workDate: Strin
             if (accuracyMeters <= crmAccuracyLimit) return true
             val activeSession = attendanceState == AttendanceState.WORKING || attendanceState == AttendanceState.ON_BREAK
             val relaxedLimit = maxOf(crmAccuracyLimit, OUTSIDE_DEPARTURE_MAX_ACCURACY_METERS)
+            if (attendanceState == AttendanceState.ON_BREAK &&
+                wifiVerified &&
+                distanceMeters <= geofenceRadiusMeters &&
+                accuracyMeters <= relaxedLimit
+            ) {
+                return true
+            }
             return activeSession &&
                 !wifiVerified &&
                 accuracyMeters <= relaxedLimit &&

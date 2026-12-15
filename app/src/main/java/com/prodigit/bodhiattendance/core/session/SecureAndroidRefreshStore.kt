@@ -39,11 +39,27 @@ class SecureAndroidRefreshStore(context: Context) {
         } catch (_: Exception) { null }
     }
 
+    private fun resetKey() {
+        runCatching {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (store.containsAlias(alias)) store.deleteEntry(alias)
+        }
+    }
+
     fun put(token: String) {
+        val encoded = try {
+            encrypt(token)
+        } catch (_: Exception) {
+            resetKey()
+            encrypt(token)
+        }
+        check(preferences.edit().putString("secret", encoded).commit()) { "Could not save secure refresh token" }
+    }
+
+    private fun encrypt(token: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
-        val encoded = Base64.encodeToString(cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        check(preferences.edit().putString("secret", encoded).commit()) { "Could not save secure refresh token" }
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     }
 
     fun clear() { preferences.edit().remove("secret").commit() }

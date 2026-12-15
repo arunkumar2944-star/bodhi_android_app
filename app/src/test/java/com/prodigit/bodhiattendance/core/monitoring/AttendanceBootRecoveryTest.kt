@@ -12,14 +12,14 @@ class AttendanceBootRecoveryTest {
         val validActions = listOf(
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
-            "android.intent.action.QUICKBOOT_POWERON"
+            "android.intent.action.QUICKBOOT_POWERON",
+            AttendanceWorkdayScheduler.ACTION_SHIFT_START,
+            AttendanceWorkdayScheduler.ACTION_SESSION_RECOVERY
         )
         for (action in validActions) {
             assertTrue(
-                "Action $action should be recognized for boot recovery",
-                action == Intent.ACTION_BOOT_COMPLETED ||
-                    action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-                    action == "android.intent.action.QUICKBOOT_POWERON"
+                "Action $action should be recognized for boot/session recovery",
+                AttendanceBootReceiver.isRecoveryAction(action)
             )
         }
     }
@@ -34,9 +34,7 @@ class AttendanceBootRecoveryTest {
         for (action in invalidActions) {
             assertFalse(
                 "Action $action should not trigger boot recovery",
-                action == Intent.ACTION_BOOT_COMPLETED ||
-                    action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-                    action == "android.intent.action.QUICKBOOT_POWERON"
+                AttendanceBootReceiver.isRecoveryAction(action)
             )
         }
     }
