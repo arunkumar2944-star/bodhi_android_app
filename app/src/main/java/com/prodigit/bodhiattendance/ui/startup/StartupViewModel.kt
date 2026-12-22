@@ -1092,6 +1092,9 @@ class StartupViewModel(
             else -> null
         }
         reportStartupFailure(reconciliationError)
+        if (reconciliationResult is AttendanceEngineBootstrapResult.Blocked && reconciliationResult.reason.isNotBlank()) {
+            _startupError.value = "$startupStage: ${reconciliationResult.reason}"
+        }
         if ((reconciliationError as? retrofit2.HttpException)?.code() == 409) {
             _startupError.value = "Attendance timing conflict. Contact your CRM admin."
         }

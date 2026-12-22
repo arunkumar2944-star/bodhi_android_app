@@ -102,4 +102,7 @@ data class AttendanceBootstrapData(
     val serverTime: String? = null
 )
 
-data class AttendanceBootstrapLastEvent(val eventType: String? = null)
+data class AttendanceBootstrapLastEvent(
+    val eventType: String? = null,
+    val effectiveEventTime: String? = null
+)

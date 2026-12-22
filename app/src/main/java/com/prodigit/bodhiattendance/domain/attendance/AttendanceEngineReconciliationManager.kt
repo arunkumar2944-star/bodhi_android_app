@@ -309,12 +309,17 @@ class AttendanceEngineReconciliationManager(
         }
 
 
+        val anchor = anchorResult.getOrThrow()
+
         // ====================================================
         // BUILD SAFE CURRENT-BOOT ENGINE PHASE
         // ====================================================
 
         val resumed = DeparturePhaseRecovery.compatible(serverState.attendanceState, resumePhase)
-        val phaseResult = resumed?.let { SafePhaseResult.Ready(it) } ?: buildSafePhase(serverState = serverState)
+        val phaseResult = resumed?.let { SafePhaseResult.Ready(it) } ?: buildSafePhase(
+            serverState = serverState,
+            anchor = anchor
+        )
 
 
         if (phaseResult is SafePhaseResult.Blocked) {
@@ -565,7 +570,9 @@ class AttendanceEngineReconciliationManager(
     private fun buildSafePhase(
 
         serverState:
-        AttendanceBootstrapState
+        AttendanceBootstrapState,
+
+        anchor: com.prodigit.bodhiattendance.data.local.security.StoredTimeAnchor
 
     ): SafePhaseResult {
 
@@ -616,34 +623,24 @@ class AttendanceEngineReconciliationManager(
             // =================================================
             // ON BREAK
             //
-            // CRITICAL:
-            //
-            // BreakActive requires:
-            //
-            // absenceStartedElapsedRealtimeMs
-            // breakConfirmedElapsedRealtimeMs
-            //
-            // We MUST NOT invent those values after reboot or
-            // state loss.
-            //
-            // Therefore a plain authoritative ON_BREAK state is
-            // not enough to resume the 90-minute timer safely.
-            //
-            // Later, if Express exposes the original effective
-            // break-start trusted time + compatible current-boot
-            // reconstruction data, this can be expanded.
-            //
-            // For now pause and require explicit reconciliation
-            // rather than generating an incorrect checkout.
+            // Reconstruct BreakActive timing in the current boot's
+            // monotonic coordinate space using Express's authoritative
+            // BREAK_START effectiveEventTime and the fresh trusted
+            // TimeAnchor (pure server-time delta, zero phone-clock trust).
             // =================================================
 
             AttendanceState.ON_BREAK -> {
-
-
-                SafePhaseResult.Blocked(
-
-                    reason =
-                        "Authoritative state is ON_BREAK but original monotonic break timing cannot be safely reconstructed"
+                val anchorElapsed = anchor.elapsedRealtimeMs.coerceAtLeast(0L)
+                val breakElapsedMs = computeServerElapsedMs(
+                    startIso = serverState.lastEventEffectiveTime,
+                    referenceIso = anchor.serverTime.takeIf { it.isNotBlank() } ?: serverState.serverTime
+                )
+                val absenceStartedElapsed = (anchorElapsed - breakElapsedMs).coerceAtLeast(0L)
+                SafePhaseResult.Ready(
+                    phase = AttendanceEnginePhase.BreakActive(
+                        absenceStartedElapsedRealtimeMs = absenceStartedElapsed,
+                        breakConfirmedElapsedRealtimeMs = anchorElapsed
+                    )
                 )
             }
 
@@ -676,6 +673,17 @@ class AttendanceEngineReconciliationManager(
                             .OnDutyBypass
                 )
             }
+        }
+    }
+
+    private fun computeServerElapsedMs(startIso: String?, referenceIso: String?): Long {
+        if (startIso.isNullOrBlank() || referenceIso.isNullOrBlank()) return 0L
+        return try {
+            val startMs = java.time.Instant.parse(startIso.trim()).toEpochMilli()
+            val refMs = java.time.Instant.parse(referenceIso.trim()).toEpochMilli()
+            (refMs - startMs).coerceAtLeast(0L)
+        } catch (_: Exception) {
+            0L
         }
     }
 }

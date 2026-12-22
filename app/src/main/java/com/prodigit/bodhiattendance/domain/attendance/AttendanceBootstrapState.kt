@@ -57,5 +57,9 @@ data class AttendanceBootstrapState(
     val onDutyActive:
     Boolean = false,
 
-    val officeId: Long? = null
+    val officeId: Long? = null,
+
+    val lastEventEffectiveTime: String? = null,
+
+    val serverTime: String? = null
 )

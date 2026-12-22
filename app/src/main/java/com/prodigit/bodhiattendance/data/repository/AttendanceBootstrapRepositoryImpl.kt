@@ -250,7 +250,11 @@ class AttendanceBootstrapRepositoryImpl(
                     onDutyActive =
                         data.onDutyActive,
 
-                    officeId = data.officeId
+                    officeId = data.officeId,
+
+                    lastEventEffectiveTime = data.lastEvent?.effectiveEventTime,
+
+                    serverTime = data.serverTime
                 )
             )
 
