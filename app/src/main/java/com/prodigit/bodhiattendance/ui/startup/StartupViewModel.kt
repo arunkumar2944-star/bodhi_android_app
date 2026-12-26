@@ -160,10 +160,20 @@ class StartupViewModel(
     val startupError: StateFlow<String?> = _startupError.asStateFlow()
     private var startupStage = "Connecting to server"
 
-    private fun reportStartupFailure(error: Throwable? = null) {
+    private fun reportStartupFailure(error: Throwable? = null, detail: String? = null) {
         val httpCode = (error as? retrofit2.HttpException)?.code()
-        _startupError.value = startupStage + (httpCode?.let { " (HTTP $it)" } ?: "")
-        Log.e("STARTUP_DEBUG", "Startup failed at: $startupStage", error)
+        val errorMessage = error?.message?.trim()
+        val causeHint = when {
+            httpCode != null -> "HTTP $httpCode"
+            error is java.net.SocketTimeoutException -> "Connection timed out"
+            error is java.net.UnknownHostException -> "Server unreachable"
+            error is java.io.IOException -> "Network error"
+            !detail.isNullOrBlank() -> detail.trim().take(90)
+            !errorMessage.isNullOrBlank() -> errorMessage.take(90)
+            else -> null
+        }
+        _startupError.value = if (causeHint.isNullOrBlank()) startupStage else "$startupStage ($causeHint)"
+        Log.e("STARTUP_DEBUG", "Startup failed at: $startupStage (${causeHint ?: "unknown"})", error)
         _networkError.value = true
     }
 
@@ -714,6 +724,14 @@ class StartupViewModel(
                                     error
                                 )
 
+                                if ((error as? retrofit2.HttpException)?.code() == 401) {
+                                    Log.w("STARTUP_DEBUG", "TimeAnchor rejected with 401; redirecting to login")
+                                    sessionManager.clearSession()
+                                    _startupError.value = null
+                                    _networkError.value = false
+                                    _destination.value = StartupDestination.LOGIN
+                                    return@onSuccess
+                                }
 
                                 reportStartupFailure(error)
 
@@ -880,7 +898,7 @@ class StartupViewModel(
 
 
                         // =============================================
-                        // FAILURE
+                        // FAILURE — SELF-HEAL VIA SERVER RECONCILIATION
                         // =============================================
 
                         is AttendanceEngineRuntimeStartResult.Failure -> {
@@ -888,19 +906,25 @@ class StartupViewModel(
 
                             Log.e(
                                 "STARTUP_DEBUG",
-                                "Attendance runtime initialization failed",
+                                "Attendance runtime initialization failed - attempting server reconciliation",
                                 attendanceStartResult.error
                             )
 
 
-                            reportStartupFailure()
+                            reconcileAttendanceRuntime(
 
+                                token =
+                                    runtimeToken,
 
-                            _destination.value =
-                                StartupDestination.LOADING
+                                userId =
+                                    userId,
 
+                                companyId =
+                                    companyId,
 
-                            retryDeviceValidation()
+                                deviceId =
+                                    deviceId
+                            )
                         }
                     }
                 }
@@ -1091,10 +1115,23 @@ class StartupViewModel(
             is AttendanceEngineBootstrapResult.Failure -> reconciliationResult.error
             else -> null
         }
-        reportStartupFailure(reconciliationError)
-        if (reconciliationResult is AttendanceEngineBootstrapResult.Blocked && reconciliationResult.reason.isNotBlank()) {
-            _startupError.value = "$startupStage: ${reconciliationResult.reason}"
+        val reconciliationDetail = when (reconciliationResult) {
+            is AttendanceEngineBootstrapResult.RetryLater -> reconciliationResult.reason
+            is AttendanceEngineBootstrapResult.Blocked -> reconciliationResult.reason
+            is AttendanceEngineBootstrapResult.Failure -> reconciliationResult.error.message
+            else -> null
         }
+
+        if ((reconciliationError as? retrofit2.HttpException)?.code() == 401) {
+            Log.w("STARTUP_DEBUG", "Attendance reconciliation rejected with 401; redirecting to login while preserving device ID")
+            sessionManager.clearSession()
+            _startupError.value = null
+            _networkError.value = false
+            _destination.value = StartupDestination.LOGIN
+            return
+        }
+
+        reportStartupFailure(reconciliationError, reconciliationDetail)
         if ((reconciliationError as? retrofit2.HttpException)?.code() == 409) {
             _startupError.value = "Attendance timing conflict. Contact your CRM admin."
         }

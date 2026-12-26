@@ -57,18 +57,30 @@ import kotlinx.coroutines.CancellationException
 // below.
 // ============================================================
 
-class AttendanceEngineReconciliationManager(
+class AttendanceEngineReconciliationManager internal constructor(
 
     private val bootstrapRepository:
     AttendanceBootstrapRepository,
 
-    private val timeAnchorManager:
-    TimeAnchorManager,
+    private val createFreshAnchor:
+    suspend (token: String, deviceId: String) -> Result<com.prodigit.bodhiattendance.data.local.security.StoredTimeAnchor>,
 
     private val attendanceEngineStateStore:
     AttendanceEngineStateStore
 
 ) {
+
+    constructor(
+        bootstrapRepository: AttendanceBootstrapRepository,
+        timeAnchorManager: TimeAnchorManager,
+        attendanceEngineStateStore: AttendanceEngineStateStore
+    ) : this(
+        bootstrapRepository = bootstrapRepository,
+        createFreshAnchor = { token, deviceId ->
+            timeAnchorManager.createFreshAnchor(token = token, deviceId = deviceId)
+        },
+        attendanceEngineStateStore = attendanceEngineStateStore
+    )
 
 
     // ========================================================
@@ -224,23 +236,14 @@ class AttendanceEngineReconciliationManager(
 
 
         // ====================================================
-        // VALIDATE SERVER STATE CONSISTENCY
+        // SERVER STATE IS AUTHORITATIVE
+        //
+        // Express owns the authoritative attendanceState.
+        // Informational fields like latestEventType or onDutyActive
+        // may legitimately differ during admin regularizations,
+        // day-end auto-closures, or next-day rollovers, so never
+        // block startup on metadata mismatches.
         // ====================================================
-
-        val serverValidationError =
-            validateServerBootstrapState(
-                state = serverState
-            )
-
-
-        if (serverValidationError != null) {
-
-            return AttendanceEngineBootstrapResult
-                .Blocked(
-                    reason =
-                        serverValidationError
-                )
-        }
 
 
         // ====================================================
@@ -256,15 +259,10 @@ class AttendanceEngineReconciliationManager(
         val anchorResult =
             try {
 
-                timeAnchorManager
-                    .createFreshAnchor(
-
-                        token =
-                            token,
-
-                        deviceId =
-                            deviceId
-                    )
+                createFreshAnchor(
+                    token,
+                    deviceId
+                )
 
             } catch (
                 e: CancellationException
@@ -405,133 +403,6 @@ class AttendanceEngineReconciliationManager(
 
                 officeId = serverState.officeId
             )
-    }
-
-
-    // ========================================================
-    // VALIDATE SERVER BOOTSTRAP STATE
-    // ========================================================
-
-    private fun validateServerBootstrapState(
-
-        state:
-        AttendanceBootstrapState
-
-    ): String? {
-
-
-        // =====================================================
-        // ON DUTY
-        // =====================================================
-
-        if (
-            state.onDutyActive &&
-            state.attendanceState !=
-            AttendanceState.ON_DUTY
-        ) {
-
-            return "Server bootstrap reports active On Duty with incompatible attendance state"
-        }
-
-
-        // =====================================================
-        // NORMAL EVENT -> STATE CONSISTENCY
-        // =====================================================
-
-        return when (
-            state.latestEventType
-        ) {
-
-
-            null -> {
-
-
-                when (
-                    state.attendanceState
-                ) {
-
-                    AttendanceState.NOT_CHECKED_IN,
-                    AttendanceState.ON_DUTY -> {
-
-                        null
-                    }
-
-
-                    else -> {
-
-                        "Server bootstrap has no latest attendance event for state ${state.attendanceState.name}"
-                    }
-                }
-            }
-
-
-            AttendanceEventType.CHECK_IN -> {
-
-
-                if (
-                    state.attendanceState ==
-                    AttendanceState.WORKING
-                ) {
-
-                    null
-
-                } else {
-
-                    "CHECK_IN bootstrap event requires WORKING attendance state"
-                }
-            }
-
-
-            AttendanceEventType.BREAK_START -> {
-
-
-                if (
-                    state.attendanceState ==
-                    AttendanceState.ON_BREAK
-                ) {
-
-                    null
-
-                } else {
-
-                    "BREAK_START bootstrap event requires ON_BREAK attendance state"
-                }
-            }
-
-
-            AttendanceEventType.BREAK_END -> {
-
-
-                if (
-                    state.attendanceState ==
-                    AttendanceState.WORKING
-                ) {
-
-                    null
-
-                } else {
-
-                    "BREAK_END bootstrap event requires WORKING attendance state"
-                }
-            }
-
-
-            AttendanceEventType.CHECK_OUT -> {
-
-
-                if (
-                    state.attendanceState ==
-                    AttendanceState.CHECKED_OUT
-                ) {
-
-                    null
-
-                } else {
-
-                    "CHECK_OUT bootstrap event requires CHECKED_OUT attendance state"
-                }
-            }
-        }
     }
 
 
@@ -677,13 +548,16 @@ class AttendanceEngineReconciliationManager(
     }
 
     private fun computeServerElapsedMs(startIso: String?, referenceIso: String?): Long {
-        if (startIso.isNullOrBlank() || referenceIso.isNullOrBlank()) return 0L
-        return try {
-            val startMs = java.time.Instant.parse(startIso.trim()).toEpochMilli()
-            val refMs = java.time.Instant.parse(referenceIso.trim()).toEpochMilli()
-            (refMs - startMs).coerceAtLeast(0L)
-        } catch (_: Exception) {
-            0L
-        }
+        val startMs = parseServerInstantMs(startIso) ?: return 0L
+        val refMs = parseServerInstantMs(referenceIso) ?: return 0L
+        return (refMs - startMs).coerceAtLeast(0L)
+    }
+
+    private fun parseServerInstantMs(iso: String?): Long? {
+        if (iso.isNullOrBlank()) return null
+        val trimmed = iso.trim()
+        return runCatching { java.time.OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }
+            .recoverCatching { java.time.Instant.parse(trimmed).toEpochMilli() }
+            .getOrNull()
     }
 }

@@ -157,7 +157,8 @@ class TimeAnchorManager(
                 return Result.failure(
 
                     IllegalStateException(
-                        response.message
+                        response.message?.takeIf { it.isNotBlank() }
+                            ?: "Unable to create trusted time anchor"
                     )
                 )
             }

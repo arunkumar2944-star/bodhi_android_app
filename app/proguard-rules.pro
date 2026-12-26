@@ -9,6 +9,10 @@
     <methods>;
 }
 
-# Preserve Retrofit interface methods and Enums
--keepattributes Signature, InnerClasses, EnclosingMethod
+# Preserve Retrofit interface methods, Enums, and Gson DTO models
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
 -keepclassmembers enum * { *; }
+-keep class com.prodigit.bodhiattendance.data.remote.** { *; }
+-keep class com.prodigit.bodhiattendance.core.device.DeviceEvidence* { *; }
+-keep class com.prodigit.bodhiattendance.ui.devicereplacement.*Request { *; }
+-keep class com.prodigit.bodhiattendance.ui.devicereplacement.*Response { *; }

@@ -21,3 +21,7 @@ local.properties
 # Local release APK outputs
 /app/release/
 /release_handoff/
+# Local Kotlin / JVM build diagnostics
+/.kotlin/
+hs_err_pid*.log
+replay_pid*.log

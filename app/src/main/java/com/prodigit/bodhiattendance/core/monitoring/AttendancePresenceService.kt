@@ -313,11 +313,30 @@ class AttendancePresenceService : Service() {
         val heartbeatAgeSeconds = lastHeartbeatReceivedElapsedMs?.let { ((now - it) / 1000).coerceAtLeast(0) }
         val currentAttendanceState = com.prodigit.bodhiattendance.domain.attendance.AttendanceEngineRuntimeProvider
             .getInstance(applicationContext).runtimeSession.getSnapshot().attendanceState
+        val session = com.prodigit.bodhiattendance.core.session.SessionManager(applicationContext)
+        val deviceId = com.prodigit.bodhiattendance.core.device.DeviceIdManager(applicationContext).getDeviceId()
+        val activeWorkDateForOffice = workDate ?: java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()
+        val boundOfficeId = if (session.getUserId() > 0 && !deviceId.isNullOrBlank()) {
+            val bootId = com.prodigit.bodhiattendance.data.local.security.BootSessionManager(applicationContext).getBootId()
+            AttendanceOfficeContext(applicationContext).read(
+                session.getUserId(),
+                session.getCompanyId(),
+                deviceId,
+                activeWorkDateForOffice,
+                bootId
+            )
+        } else {
+            null
+        }
+        val effectiveWifiRequired = AttendanceMonitoringStagePolicy.resolveEffectiveWifiRequired(
+            boundOfficeId = boundOfficeId,
+            offices = arrivalOffices
+        )
         val state = when {
             !permissionGranted -> "LOCATION_PERMISSION_MISSING"
             !locationEnabled -> "LOCATION_DISABLED"
-            !wifiEnabled -> "WIFI_DISABLED"
-            wifiDisconnected -> "WIFI_DISCONNECTED"
+            effectiveWifiRequired && !wifiEnabled -> "WIFI_DISABLED"
+            effectiveWifiRequired && wifiDisconnected -> "WIFI_DISCONNECTED"
             !internetValidated -> "NETWORK_UNAVAILABLE"
             else -> "SENSORS_RESTORED"
         }
@@ -337,6 +356,7 @@ class AttendancePresenceService : Service() {
         val signature = listOf(
             permissionGranted,
             locationEnabled,
+            effectiveWifiRequired,
             wifiEnabled,
             wifiDisconnected,
             safeLoggedBssid,
@@ -344,7 +364,8 @@ class AttendancePresenceService : Service() {
         ).joinToString("|")
         if (signature != lastReadinessSignature) {
             diagnostics.record("SENSOR_STATE",
-                "state=$state; locationPermission=$permissionGranted; locationEnabled=$locationEnabled; " +
+                "state=$state; officeId=${boundOfficeId ?: "NONE"}; wifiRequired=$effectiveWifiRequired; " +
+                "locationPermission=$permissionGranted; locationEnabled=$locationEnabled; " +
                 "wifiEnabled=$wifiEnabled; wifiConnected=${!wifiDisconnected}; bssid=$safeLoggedBssid; " +
                 "networkValidated=$internetValidated; lastHeartbeatAckAgeSeconds=${heartbeatAgeSeconds ?: "NONE"}; " +
                 "observedElapsedMs=$now; noAttendanceInference=true")
@@ -355,7 +376,12 @@ class AttendancePresenceService : Service() {
         }
 
         // Evaluate sustained Wi-Fi / Location OFF incidents strictly while WORKING.
-        when (val alertAction = workingSensorTamperTracker.evaluate(currentAttendanceState, state, now)) {
+        when (val alertAction = workingSensorTamperTracker.evaluate(
+            attendanceState = currentAttendanceState,
+            sensorState = state,
+            nowElapsedMs = now,
+            wifiRequired = effectiveWifiRequired
+        )) {
             is WorkingSensorAlertAction.WarnEmployee -> {
                 showWorkingSensorWarning(alertAction.sensorState)
                 diagnostics.record(

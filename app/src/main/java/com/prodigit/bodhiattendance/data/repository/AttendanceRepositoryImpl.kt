@@ -137,6 +137,11 @@ class AttendanceRepositoryImpl(
                 // INVALID_ELAPSED_REALTIME
                 // =================================================
 
+                // Preserve HTTP 401 as HttpException so startup auth recovery can redirect to login.
+                if (response.code() == 401) {
+                    return Result.failure(HttpException(response))
+                }
+
                 val errorBody =
                     response
                         .errorBody()
@@ -164,7 +169,7 @@ class AttendanceRepositoryImpl(
 
                 // Keep the same pattern currently used by
                 // DeviceRepositoryImpl.
-                if (parsedError != null) {
+                if (parsedError != null && !parsedError.message.isNullOrBlank()) {
 
 
                     Result.success(

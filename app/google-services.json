@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "651094700562",
+    "project_id": "bodhi-attendance",
+    "storage_bucket": "bodhi-attendance.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:651094700562:android:8216b0f0912f27de83decb",
+        "android_client_info": {
+          "package_name": "com.prodigit.bodhiattendance"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBJq3xnjXcq6iFcws1JSTDVFTln-3Ponto"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

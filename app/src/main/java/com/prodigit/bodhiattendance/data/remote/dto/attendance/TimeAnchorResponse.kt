@@ -2,9 +2,9 @@ package com.prodigit.bodhiattendance.data.remote.dto.attendance
 
 data class TimeAnchorResponse(
 
-    val success: Boolean,
+    val success: Boolean = false,
 
-    val message: String,
+    val message: String? = null,
 
-    val data: TimeAnchorData?
+    val data: TimeAnchorData? = null
 )

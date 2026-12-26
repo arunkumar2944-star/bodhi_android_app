@@ -20,9 +20,10 @@ val hostedApiUrl = providers.gradleProperty("bodhiApiBaseUrl").orNull?.trim()?.l
     }
     value.trimEnd('/') + "/"
 }
-// Release APKs use the hosted V1.1 CRM backend unless explicitly overridden.
+// Release APKs use the self-hosted VPS V1.1 CRM backend unless explicitly overridden.
 val releaseApiUrl = hostedApiUrl
-    ?: "https://crm-umber-eta.vercel.app/"
+    ?: "https://www.bodhimultiverse.com/CRM/"
+val releaseFallbackApiUrl = "https://www.bodhimutiverse.com/CRM/"
 
 require(releaseApiUrl.startsWith("https://")) {
     "RELEASE BUILD FAILED: Production API endpoint MUST use secure HTTPS. Provided: $releaseApiUrl"
@@ -53,9 +54,9 @@ android {
         targetSdk =
             36
 
-        versionCode = 25
+        versionCode = 28
 
-        versionName = "1.0.25"
+        versionName = "1.0.28"
 
         testInstrumentationRunner =
             "androidx.test.runner.AndroidJUnitRunner"
@@ -71,6 +72,12 @@ android {
                 "BASE_URL",
                 "\"${hostedApiUrl ?: "http://127.0.0.1:5000/"}\""
             )
+
+            buildConfigField(
+                "String",
+                "FALLBACK_BASE_URL",
+                "\"${releaseFallbackApiUrl}\""
+            )
         }
 
         release {
@@ -79,6 +86,12 @@ android {
                 "String",
                 "BASE_URL",
                 "\"${releaseApiUrl}\""
+            )
+
+            buildConfigField(
+                "String",
+                "FALLBACK_BASE_URL",
+                "\"${releaseFallbackApiUrl}\""
             )
 
             proguardFiles(

@@ -23,11 +23,11 @@ package com.prodigit.bodhiattendance.data.remote.dto.attendance
 
 data class AttendanceBootstrapResponse(
 
-    val success: Boolean,
+    val success: Boolean = false,
 
-    val message: String,
+    val message: String? = null,
 
-    val data: AttendanceBootstrapData?
+    val data: AttendanceBootstrapData? = null
 )
 
 
@@ -49,7 +49,7 @@ data class AttendanceBootstrapData(
     // ON_DUTY
     // --------------------------------------------------------
 
-    val attendanceState: String,
+    val attendanceState: String? = null,
 
 
     // --------------------------------------------------------
@@ -65,7 +65,7 @@ data class AttendanceBootstrapData(
     // Null when no attendance event exists.
     // --------------------------------------------------------
 
-    val latestEventType: String?,
+    val latestEventType: String? = null,
 
     val lastEvent: AttendanceBootstrapLastEvent? = null,
 
@@ -74,14 +74,14 @@ data class AttendanceBootstrapData(
     // Current/most recent attendance summary ID
     // --------------------------------------------------------
 
-    val attendanceId: Long?,
+    val attendanceId: Long? = null,
 
 
     // --------------------------------------------------------
     // Manager-approved outside work status
     // --------------------------------------------------------
 
-    val onDutyActive: Boolean,
+    val onDutyActive: Boolean? = null,
 
 
     // --------------------------------------------------------

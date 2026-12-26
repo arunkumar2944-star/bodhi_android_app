@@ -131,6 +131,28 @@ object AttendanceMonitoringStagePolicy {
     }
 
     /**
+     * Resolves whether Wi-Fi is required for sensor-readiness checks strictly from CRM office
+     * configuration (never hardcoded by location name).
+     *
+     * - When checked in at a known bound office: uses ONLY that office's `wifiRequired` flag
+     *   (fails safe to `true` if null/unconfigured).
+     * - When no bound office is matched yet: returns `true` if `offices` is empty or any office
+     *   requires Wi-Fi.
+     */
+    fun resolveEffectiveWifiRequired(
+        boundOfficeId: Long?,
+        offices: List<AttendanceLocationConfig>
+    ): Boolean {
+        if (boundOfficeId != null) {
+            val boundOffice = offices.firstOrNull { it.id == boundOfficeId }
+            if (boundOffice != null) {
+                return boundOffice.wifiRequired != false
+            }
+        }
+        return offices.isEmpty() || offices.any { it.wifiRequired != false }
+    }
+
+    /**
      * Friendly once-per-day employee nudge when still NOT_CHECKED_IN at least 60 minutes
      * after shift start (e.g. 09:30 AM IST for an 08:30 AM shift) so employees facing a
      * sudden emergency can submit Leave / WFH / On-Duty in one tap.
@@ -180,10 +202,12 @@ class WorkingSensorTamperTracker(
     fun evaluate(
         attendanceState: AttendanceState?,
         sensorState: String,
-        nowElapsedMs: Long
+        nowElapsedMs: Long,
+        wifiRequired: Boolean = true
     ): WorkingSensorAlertAction {
-        val disabledWhileWorking = attendanceState == AttendanceState.WORKING &&
-            sensorState in ALERTABLE_DISABLED_STATES
+        val alertableState = sensorState in ALERTABLE_DISABLED_STATES &&
+            (wifiRequired || sensorState != "WIFI_DISABLED")
+        val disabledWhileWorking = attendanceState == AttendanceState.WORKING && alertableState
 
         if (!disabledWhileWorking) {
             val previous = activeSensorState ?: return WorkingSensorAlertAction.None

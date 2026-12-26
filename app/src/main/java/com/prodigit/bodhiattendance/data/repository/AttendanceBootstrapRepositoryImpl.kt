@@ -185,7 +185,8 @@ class AttendanceBootstrapRepositoryImpl(
                 return Result.failure(
 
                     IllegalStateException(
-                        body.message
+                        body.message?.takeIf { it.isNotBlank() }
+                            ?: "Unable to load attendance state from server"
                     )
                 )
             }
@@ -220,7 +221,7 @@ class AttendanceBootstrapRepositoryImpl(
             // CONVERT LATEST EVENT TYPE
             //
             // Null is valid when the employee has no attendance
-            // event yet.
+            // event yet or when backend emits a non-core audit event.
             // =================================================
 
             val latestEventType =
@@ -248,7 +249,7 @@ class AttendanceBootstrapRepositoryImpl(
                         data.attendanceId,
 
                     onDutyActive =
-                        data.onDutyActive,
+                        data.onDutyActive == true,
 
                     officeId = data.officeId,
 
@@ -284,36 +285,46 @@ class AttendanceBootstrapRepositoryImpl(
 
     private fun parseAttendanceState(
 
-        value: String
+        value: String?
 
     ): AttendanceState {
 
+        val normalized = value?.trim()?.uppercase()
+            ?: throw IllegalStateException("Attendance state missing in server response")
 
-        return when (
-            value.trim()
-                .uppercase()
-        ) {
+        return when (normalized) {
 
-
-            "NOT_CHECKED_IN" ->
+            "NOT_CHECKED_IN",
+            "LEAVE",
+            "APPROVED_LEAVE",
+            "ON_LEAVE",
+            "WFH",
+            "WORK_FROM_HOME",
+            "HOLIDAY",
+            "WEEKLY_OFF",
+            "ABSENT",
+            "PENDING",
+            "AWAITING_ARRIVAL" ->
                 AttendanceState.NOT_CHECKED_IN
 
-
-            "WORKING" ->
+            "WORKING",
+            "CHECKED_IN",
+            "PRESENT" ->
                 AttendanceState.WORKING
 
-
-            "ON_BREAK" ->
+            "ON_BREAK",
+            "BREAK" ->
                 AttendanceState.ON_BREAK
 
-
-            "CHECKED_OUT" ->
+            "CHECKED_OUT",
+            "AUTO_CHECKED_OUT",
+            "CLOSED",
+            "DAY_END_CLOSED",
+            "COMPLETED" ->
                 AttendanceState.CHECKED_OUT
-
 
             "ON_DUTY" ->
                 AttendanceState.ON_DUTY
-
 
             else -> {
 
@@ -327,6 +338,10 @@ class AttendanceBootstrapRepositoryImpl(
 
     // ========================================================
     // PARSE ATTENDANCE EVENT TYPE
+    //
+    // Unknown/future backend event types (e.g. DAY_END_CLOSURE,
+    // AUTO_CHECK_OUT, REGULARIZATION) degrade safely to null so
+    // startup reconciliation is never blocked by informational metadata.
     // ========================================================
 
     private fun parseAttendanceEventType(
@@ -366,12 +381,7 @@ class AttendanceBootstrapRepositoryImpl(
                 AttendanceEventType.CHECK_OUT
 
 
-            else -> {
-
-                throw IllegalStateException(
-                    "Unsupported attendance event type returned by backend: $value"
-                )
-            }
+            else -> null
         }
     }
 }

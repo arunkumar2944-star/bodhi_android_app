@@ -322,4 +322,55 @@ class AttendanceMonitoringStagePolicyTest {
             tracker.evaluate(AttendanceState.WORKING, "SENSORS_RESTORED", t0 + 2 * 60_000L)
         )
     }
+
+    @Test
+    fun resolveEffectiveWifiRequired_usesBoundOfficeCrmPolicyWhenMixedOfficesExist() {
+        val headOffice = sampleOffice(wifiRequired = true, bssid = "aa:bb:cc:dd:ee:01").copy(id = 1L, locationName = "Head Office")
+        val gpsOnlyOffice = sampleOffice(wifiRequired = false, bssid = "aa:bb:cc:dd:ee:02").copy(
+            id = 2L,
+            locationName = "Intern Campus",
+            wifiAccessPoints = emptyList()
+        )
+        val offices = listOf(headOffice, gpsOnlyOffice)
+
+        // Bound to Head Office (wifi_required = true) -> Wi-Fi strictly required
+        assertTrue(AttendanceMonitoringStagePolicy.resolveEffectiveWifiRequired(boundOfficeId = 1L, offices = offices))
+        // Bound to GPS-only office (wifi_required = false) -> Wi-Fi NOT required
+        assertFalse(AttendanceMonitoringStagePolicy.resolveEffectiveWifiRequired(boundOfficeId = 2L, offices = offices))
+        // Unknown / no bound office -> fail-safe true when any office requires Wi-Fi
+        assertTrue(AttendanceMonitoringStagePolicy.resolveEffectiveWifiRequired(boundOfficeId = null, offices = offices))
+        assertTrue(AttendanceMonitoringStagePolicy.resolveEffectiveWifiRequired(boundOfficeId = 999L, offices = offices))
+        assertTrue(AttendanceMonitoringStagePolicy.resolveEffectiveWifiRequired(boundOfficeId = null, offices = emptyList()))
+    }
+
+    @Test
+    fun workingSensorTamperTracker_skipsWifiDisabledOnlyWhenWifiNotRequired() {
+        val tracker = WorkingSensorTamperTracker(graceMs = 5 * 60_000L)
+        val t0 = 200_000L
+
+        // GPS-only office (wifiRequired = false): WIFI_DISABLED does not warn or escalate
+        assertEquals(
+            WorkingSensorAlertAction.None,
+            tracker.evaluate(AttendanceState.WORKING, "WIFI_DISABLED", t0, wifiRequired = false)
+        )
+        assertEquals(
+            WorkingSensorAlertAction.None,
+            tracker.evaluate(AttendanceState.WORKING, "WIFI_DISABLED", t0 + 10 * 60_000L, wifiRequired = false)
+        )
+        // Location disabled STILL warns and escalates on GPS-only offices!
+        assertEquals(
+            WorkingSensorAlertAction.WarnEmployee("LOCATION_DISABLED"),
+            tracker.evaluate(AttendanceState.WORKING, "LOCATION_DISABLED", t0 + 11 * 60_000L, wifiRequired = false)
+        )
+        assertEquals(
+            WorkingSensorAlertAction.EscalateToManager("LOCATION_DISABLED", 300L),
+            tracker.evaluate(AttendanceState.WORKING, "LOCATION_DISABLED", t0 + 16 * 60_000L, wifiRequired = false)
+        )
+        // Head Office (wifiRequired = true): WIFI_DISABLED still warns and escalates
+        tracker.reset()
+        assertEquals(
+            WorkingSensorAlertAction.WarnEmployee("WIFI_DISABLED"),
+            tracker.evaluate(AttendanceState.WORKING, "WIFI_DISABLED", t0 + 20 * 60_000L, wifiRequired = true)
+        )
+    }
 }
